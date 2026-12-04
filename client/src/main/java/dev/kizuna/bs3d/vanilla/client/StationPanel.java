@@ -517,6 +517,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             // 恢复窗口后的下一帧才建立投影，不能使用不存在或已被清理的命中数据。
             return true;
         }
+        if (interiors.get(active).pressDirectionButton(x, y, GLFW.GLFW_MOUSE_BUTTON_LEFT)) {
+            // 内景右上角的水平拖动方向按钮（bs3d 画的），点中只切换方向。
+            return true;
+        }
         var range = ranges.get(active);
         if (range != null && range.contains(x, y)) {
             sliding = true;
