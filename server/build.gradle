@@ -5,7 +5,23 @@ dependencies {
     testImplementation libs.fabric.junit
 }
 test { systemProperty 'fabric.side', 'server' }
+// 服务端 GameTest：真实世界里的原版工作站，覆盖拖放事务与原版 onTake 的边界。
+sourceSets.create('gametest') {
+    compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+}
+loom.mods {
+    'bs3d_vanilla_gametest' { sourceSet sourceSets.gametest }
+}
 loom.runs {
+    gametest {
+        server()
+        source sourceSets.gametest
+        // 每次用新的 -PgametestRun 名，新目录新世界，旧局的日志和世界原样留着。
+        runDir "../build/gametest/${rootProject.findProperty('gametestRun') ?: 'manual'}"
+        vmArg '-Dfabric-api.gametest'
+        vmArg '-Dfabric-api.gametest.report-file=results/gametest.xml'
+    }
     smoke {
         server()
         source sourceSets.smoke

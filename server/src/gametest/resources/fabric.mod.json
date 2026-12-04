@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "bs3d_vanilla_gametest",
+  "version": "1.0.0",
+  "name": "BS3D Vanilla 服务端验收",
+  "environment": "server",
+  "entrypoints": {
+    "fabric-gametest": [
+      "dev.kizuna.bs3d.vanilla.server.ResultSlotTransferGameTest"
+    ]
+  },
+  "depends": {
+    "bs3d_vanilla_addon": "*"
+  }
+}

@@ -18,6 +18,9 @@ import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.PlayerSlot;
 import java.util.List;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.FurnaceResultSlot;
+import net.minecraft.world.inventory.MerchantResultSlot;
+import net.minecraft.world.inventory.ResultContainer;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
@@ -37,12 +40,19 @@ final class MenuTransfers {
         if (revision != action.getInventoryRevision()) {
             throw new IllegalArgumentException("背包已变化，请重新选择物品");
         }
+        DragTransfer transfer = action.getTransfer();
+        // 产物槽一取出就触发原版 onTake（砂轮给经验、铁砧扣等级、合成退回剩余物），这些副作用回滚不了；
+        // 落点先在取出前按将要取出的整栈核一遍，能拒的都在取出之前拒掉。
+        Slot result = resultSource(player, transfer);
+        if (result != null) {
+            preflight(player, transfer, result.getItem());
+        }
         var before = snapshot(player);
         var transaction = InventoryAccess.cursorTransaction(player);
+        ItemStack moved = ItemStack.EMPTY;
         try {
-            DragTransfer transfer = action.getTransfer();
             take(player, transfer, action.getInventoryRevision(), transaction);
-            ItemStack moved = handler.getCarried().copy();
+            moved = handler.getCarried().copy();
             if (moved.isEmpty()) {
                 throw new IllegalArgumentException("来源没有物品");
             }
@@ -53,11 +63,56 @@ final class MenuTransfers {
             transaction.commit();
             return moved;
         } catch (RuntimeException failure) {
-            restore(player, before);
+            if (result != null && !moved.isEmpty()) {
+                settleTakenResult(player, before, moved);
+            } else {
+                restore(player, before);
+            }
             throw failure;
         } finally {
             handler.sendAllDataToRemote();
             player.inventoryMenu.broadcastChanges();
+        }
+    }
+
+    private static Slot resultSource(ServerPlayer player, DragTransfer transfer) {
+        // 原版产物槽：合成、砂轮、铁砧、锻造、切石、制图的结果容器，熔炉产物与村民交易产物。
+        if (transfer.hasCursor() || transfer.getSourceCase() != DragTransfer.SourceCase.SLOT) {
+            return null;
+        }
+        var source = menuSlot(player, transfer.getSlot());
+        boolean result = source.container instanceof ResultContainer
+                || source instanceof FurnaceResultSlot
+                || source instanceof MerchantResultSlot;
+        return result ? source : null;
+    }
+
+    private static void preflight(ServerPlayer player, DragTransfer transfer, ItemStack moving) {
+        // 只核落点本身能否整栈接下；背包落点由 BS3D 事务在取出后核，失败时走 settleTakenResult。
+        if (transfer.getTargetCase() == DragTransfer.TargetCase.DESTINATION) {
+            requireWholeFit(menuSlot(player, transfer.getDestination()), moving);
+        }
+        if (transfer.getTargetCase() == DragTransfer.TargetCase.PLAYER_INVENTORY && !transfer.getPlayerInventory()) {
+            throw new IllegalArgumentException("自动取出目标无效");
+        }
+    }
+
+    private static void settleTakenResult(ServerPlayer player, Snapshot before, ItemStack taken) {
+        // 产物已按原版规则取出（经验、等级、剩余物都已结算），工作站和原版回调的结果保持取出后的样子，
+        // 只把没放成的那部分交还玩家，放不下的掉在脚边，和原版关页面时光标物品的去向相同。
+        var handler = player.containerMenu;
+        ItemStack remaining = handler.getCarried().copy();
+        handler.setCarried(ItemStack.EMPTY);
+        if (!((PlayerStorage) player).bs3d$getInventory().equals(before.data())) {
+            // 已经换进 BS3D 背包、却在地面落盘时失败：退回背包和玩家槽位，整份产物交还玩家。
+            for (int index = 0; index < before.player().size(); index++) {
+                player.getInventory().setItem(index, before.player().get(index).copy());
+            }
+            ((PlayerStorage) player).bs3d$setInventory(before.data());
+            remaining = taken.copy();
+        }
+        if (!remaining.isEmpty()) {
+            player.getInventory().placeItemBackInInventory(remaining);
         }
     }
 
@@ -173,14 +228,17 @@ final class MenuTransfers {
     private static void putSlot(ServerPlayer player, Slot slot) {
         // 拒绝交换和部分存入，确保整个拖动物品只有一个确定归属。
         var handler = player.containerMenu;
-        ItemStack cursor = handler.getCarried();
+        requireWholeFit(slot, handler.getCarried());
+        handler.clicked(slot.index, 0, ContainerInput.PICKUP, player);
+    }
+
+    private static void requireWholeFit(Slot slot, ItemStack moving) {
         ItemStack existing = slot.getItem();
-        if (!slot.mayPlace(cursor)
-                || !existing.isEmpty() && !ItemStack.isSameItemSameComponents(existing, cursor)
-                || existing.getCount() + cursor.getCount() > slot.getMaxStackSize(cursor)) {
+        if (!slot.mayPlace(moving)
+                || !existing.isEmpty() && !ItemStack.isSameItemSameComponents(existing, moving)
+                || existing.getCount() + moving.getCount() > slot.getMaxStackSize(moving)) {
             throw new IllegalArgumentException("目标槽位放不下整栈物品");
         }
-        handler.clicked(slot.index, 0, ContainerInput.PICKUP, player);
     }
 
     static CursorTransfer.Request destination(long revision, BagDestination destination) {
