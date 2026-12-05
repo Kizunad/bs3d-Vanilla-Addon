@@ -2,6 +2,9 @@ package dev.kizuna.bs3d.vanilla.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.kizuna.backpack3d.client.BagAnimation;
+import dev.kizuna.backpack3d.client.BagView;
+import dev.kizuna.backpack3d.client.OpenKeyHold;
+import dev.kizuna.backpack3d.client.ViewGlyphs;
 import dev.kizuna.backpack3d.client.InteriorRenderer;
 import dev.kizuna.backpack3d.client.LayerRangeSlider;
 import dev.kizuna.backpack3d.client.ModelResources;
@@ -33,6 +36,7 @@ import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -51,11 +55,18 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private static final float NANOS_PER_SECOND = 1_000_000_000f;
     private static final int INFO_RADIUS_PIXELS = 7;
     private static final String LOCAL_CURSOR_DETAIL = "请先把光标上的物品放进槽位";
+    /** 手动内景时「返回简化视图」按钮和右上角说明按钮之间的空。 */
+    private static final int VIEW_SWITCH_GAP_PIXELS = 6;
+    /** 原版格子连边框的边长。 */
+    private static final int SLOT_FRAME_PIXELS = 18;
     private final AbstractContainerScreen<?> screen;
     private final StationHost host;
     private final VanillaClient addon;
     private final VolumeModule volume;
     private final WornPreview player;
+    private final SimplePanel simple;
+    /** 打开背包键在这一页里的一次按下：按一下松开关页，按着点过东西的那次不关。只用在玩家背包页。 */
+    private final OpenKeyHold openKeyHold = new OpenKeyHold();
     private final Map<String, BagAnimation> animations = new HashMap<>();
     private final Map<String, InteriorRenderer> interiors = new HashMap<>();
     private final Map<String, LayerRangeSlider> ranges = new HashMap<>();
@@ -80,6 +91,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private Slot pressedSlot;
     private long lastFrame;
     private String sceneMenu = "";
+    /** 已经出过反馈的最后一次拒绝；新页面从当前序号起算，不重播上一页的拒绝。 */
+    private long seenRejection;
+    /** 最近一次被拒绝的操作来自哪个菜单槽，描红边用；不是原版格子时为 -1。 */
+    private int rejectedSlot = -1;
 
     public StationPanel(AbstractContainerScreen<?> screen) {
         this.screen = screen;
@@ -87,6 +102,102 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         addon = VanillaClient.instance();
         volume = addon.volume();
         player = new WornPreview(volume, this);
+        simple = new SimplePanel(volume);
+        seenRejection = addon.rejection().serial();
+        if (addon.takeOpenedByKey()) {
+            // 这一页是按打开背包键开出来的：键多半还按着，这一次松开不关页。
+            openKeyHold.opened(volume.openKeyDown());
+        }
+    }
+
+    /** 这一页右侧能在随身容器栏和手动内景之间切换：页面允许，而且放得下栏。 */
+    private boolean simpleSwitchable() {
+        return host.stationSimple() && layout().simpleAvailable();
+    }
+
+    /** 右侧现在画的是简化视图的随身容器栏。页面要按它给自己的控件让位置（Pocket 的合成格）。 */
+    public boolean simpleShown() {
+        return enabled() && simpleSwitchable() && volume.bagView() == BagView.SIMPLE;
+    }
+
+    /** 玩家选的是简化视图、这一页也允许出栏；页面排版要在栏显示之前就知道。 */
+    public boolean simplePreferred() {
+        return host.stationSimple() && volume.bagView() == BagView.SIMPLE;
+    }
+
+    private void switchView() {
+        // 选择立刻落盘。物品都在原处，换的只是怎么看、怎么摆。
+        boolean fromSimple = volume.bagView() == BagView.SIMPLE;
+        resetCapture();
+        simple.closeHelp();
+        if (fromSimple && screen instanceof InventoryScreen) {
+            // 玩家背包页换到完整视图：打开独立的三维页。先照原版关页，光标上的物品由服务器放回物品栏，再开。
+            Minecraft.getInstance().player.closeContainer();
+            volume.switchToFull();
+            return;
+        }
+        // 熔炉、箱子这些页离不开：右侧原地在随身容器栏和手动内景之间换。
+        if (!fromSimple && !active.isEmpty()) {
+            closeInterior();
+        }
+        volume.bagView(fromSimple ? BagView.VOLUME : BagView.SIMPLE);
+    }
+
+    /** 随身容器栏本体；同包的验收探针用它定位物品和按钮。 */
+    SimplePanel simple() {
+        return simple;
+    }
+
+    /** 页面给随身容器栏的地方：起始位置和能长到的范围。 */
+    SimplePanel.Place place() {
+        var layout = layout();
+        return new SimplePanel.Place(layout.simple(), layout.interior());
+    }
+
+    int viewSwitchX() {
+        return screen.width - StationLayout.MARGIN_PIXELS - INFO_RADIUS_PIXELS * 2 - 1
+                - VIEW_SWITCH_GAP_PIXELS - ViewGlyphs.SIZE;
+    }
+
+    int viewSwitchY() {
+        return INFO_RADIUS_PIXELS + GAP_PIXELS - ViewGlyphs.SIZE / 2;
+    }
+
+    /** 手动内景时右上角有一个「返回简化视图」的按钮；随身容器栏自己带「改用完整视图」的按钮。 */
+    private boolean viewSwitchShown() {
+        return simpleSwitchable() && volume.bagView() == BagView.VOLUME;
+    }
+
+    private void drawViewSwitch(GuiGraphicsExtractor context, int mx, int my) {
+        if (!viewSwitchShown()) {
+            return;
+        }
+        int x = viewSwitchX();
+        int y = viewSwitchY();
+        boolean hovered = ViewGlyphs.contains(x, y, mx, my);
+        ViewGlyphs.draw(context, ViewGlyphs.Glyph.SIMPLE, x, y, new ViewGlyphs.Colors(
+                color(ThemeTokens.HUD_BACKGROUND),
+                color(hovered ? ThemeTokens.ACCENT : ThemeTokens.BORDER),
+                color(ThemeTokens.TEXT)));
+        if (hovered && !help) {
+            context.setTooltipForNextFrame(
+                    Minecraft.getInstance().font, Component.literal(ViewGlyphs.Glyph.SIMPLE.hint()), mx, my);
+        }
+    }
+
+    /** 每 tick 一次，页面显不显示两侧场景都调：放不下的反馈按刻计时；打开背包键按一下松开关掉玩家背包页。 */
+    public void tick() {
+        simple.tick();
+        if (!(screen instanceof InventoryScreen)) {
+            return;
+        }
+        var client = Minecraft.getInstance();
+        if (!client.isWindowActive()) {
+            openKeyHold.cancel();
+        }
+        if (openKeyHold.released(volume.openKeyDown())) {
+            screen.onClose();
+        }
     }
 
     private StationLayout layout() {
@@ -124,7 +235,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             int height = helpLines(playerArea.width()).size() * (font.lineHeight + GAP_PIXELS) + GAP_PIXELS * 2;
             blocked.add(new Area(playerArea.x(), playerArea.y(), playerArea.width(), height));
         }
-        if (!active.isEmpty() && findContainer(active) != null) {
+        if (simpleShown()) {
+            Rect panel = simple.frame(place());
+            blocked.add(new Area(panel.x(), panel.y(), panel.width(), panel.height()));
+        } else if (!active.isEmpty() && findContainer(active) != null) {
             blocked.add(interiorArea());
         }
         return List.copyOf(blocked);
@@ -158,12 +272,60 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         mouseY = my;
         syncAnimations();
         var layout = layout();
+        observeRejection();
+        boolean column = simpleShown();
+        if (column && !active.isEmpty()) {
+            // 随身容器栏和手动内景占同一块地方：栏显示时内景收起，不留一个看不见却还开着的容器。
+            animations.get(active).close();
+            active = "";
+        }
         drawPlayer(context, layout.player(), mx, my);
-        drawInterior(context, layout.interior(), mx, my);
+        if (column) {
+            boolean interactive = !help && !player.equipmentMenuVisible();
+            simple.draw(context, place(), mx, my, interactive,
+                    interactive && !busy() && screen.getMenu().getCarried().isEmpty());
+        } else {
+            drawInterior(context, layout.interior(), mx, my);
+        }
+        drawRejectedSlot(context);
+        drawViewSwitch(context, mx, my);
         drawInfo(context, layout);
         player.drawDropTarget(context, Minecraft.getInstance().font, mx, my);
         drawFeedback(context, layout, mx, my);
         player.drawEquipmentMenu(context, new Rect(0, 0, screen.width, screen.height), mx, my);
+    }
+
+    private void observeRejection() {
+        // 每次拒绝出一次反馈：状态行写原因，来源抖一下、描红边，播一次失败声。
+        var latest = addon.rejection();
+        if (latest.serial() == seenRejection) {
+            return;
+        }
+        seenRejection = latest.serial();
+        rejectedSlot = latest.menuSlot();
+        String container = "";
+        for (var item : volume.state().getItemsList()) {
+            if (item.getId().equals(latest.item())) {
+                container = item.getContainer();
+            }
+        }
+        simple.rejected(container, latest.detail());
+        RejectSound.play();
+    }
+
+    private void drawRejectedSlot(GuiGraphicsExtractor context) {
+        // 来源是原版格子：在那一格外沿描一圈红边，和栏里的内景同一个节拍左右抖。
+        if (rejectedSlot < 0 || !simple.rejecting()) {
+            return;
+        }
+        int index = rejectedSlot;
+        Slot slot = findPageSlot(target -> target.index == index);
+        if (slot == null || !host.stationSlotVisible(slot)) {
+            return;
+        }
+        int x = host.stationLeft() + slot.x - 1 + simple.shakeOffset();
+        int y = host.stationTop() + slot.y - 1;
+        context.outline(x, y, SLOT_FRAME_PIXELS, SLOT_FRAME_PIXELS, SimpleTheme.color(SimpleTheme.REJECT));
     }
 
     private boolean openScene() {
@@ -212,7 +374,8 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private void drawFeedback(GuiGraphicsExtractor context, StationLayout layout, int mx, int my) {
         // 拒绝原因贴在内景区域底边，原版槽位排在场景下方时也不会被背景盖住。
         var font = Minecraft.getInstance().font;
-        if (!addon.detail().isBlank()) {
+        // 随身容器栏自己有一行状态行，原因由栏来写、过几秒淡出；这里只管手动内景。
+        if (!addon.detail().isBlank() && !simpleShown()) {
             context.text(
                     font,
                     font.plainSubstrByWidth(addon.detail(), layout.interior().width()),
@@ -361,6 +524,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         pressX = x;
         pressY = y;
         moved = false;
+        if (volume.quickMoveHeld()) {
+            // 按着打开背包键点东西：这次按键是修饰键，松开时不关页。
+            openKeyHold.usedAsModifier();
+        }
         if (player.clickEquipmentMenu(x, y, button)) {
             resetCapture();
             equipmentClick = true;
@@ -377,6 +544,13 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                 && x >= screen.width - BUTTON_PIXELS - StationLayout.MARGIN_PIXELS
                 && y < StationLayout.HEADER_PIXELS) {
             help = !help;
+            owner = StationGesture.Owner.SCENE;
+            return true;
+        }
+        if (viewSwitchShown() && ViewGlyphs.contains(viewSwitchX(), viewSwitchY(), x, y)) {
+            if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT) {
+                switchView();
+            }
             owner = StationGesture.Owner.SCENE;
             return true;
         }
@@ -406,6 +580,9 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             quickStore(slot);
             return true;
         }
+        if (simpleShown() && simple.frame(place()).contains(x, y)) {
+            return pressSimple(x, y, button);
+        }
         if (button != GLFW.GLFW_MOUSE_BUTTON_LEFT) {
             if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && layout.player().contains(x, y)) {
                 // 人物右拖旋转，没拖动的松开打开装备列表。
@@ -417,6 +594,59 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             return pressPlayer(x, y);
         }
         return pressInterior(x, y, layout.interior());
+    }
+
+    private boolean pressSimple(double x, double y, int button) {
+        // 栏上的按下都归场景，没有拖动：存取都是点一下，位置和朝向由服务器找。别的位置只是吞掉，不让原版当成点在界面外。
+        var hit = simple.hit(place(), x, y);
+        boolean left = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
+        boolean carrying = !screen.getMenu().getCarried().isEmpty();
+        switch (hit.target()) {
+            case FULL_VIEW -> {
+                if (left) {
+                    switchView();
+                }
+            }
+            case INFO -> {
+                if (left) {
+                    simple.toggleHelp();
+                }
+            }
+            case TITLE -> {
+                if (left && carrying) {
+                    storeInto(hit.container());
+                } else if (left) {
+                    volume.togglePreferredContainer(hit.container());
+                }
+            }
+            case ITEM -> {
+                if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+                    simple.toggleChild(hit);
+                } else if (left && carrying) {
+                    storeInto(hit.container());
+                } else if (left && quickMove()) {
+                    // 按着打开背包键点：整组取回物品栏，先并堆再找空格。
+                    orientation = 0;
+                    submit(DragTransfer.newBuilder().setItem(hit.item()).setPlayerInventory(true /* playerInventory */));
+                } else if (left) {
+                    // 不按键点：整组拿到光标上，之后照原版点格子放下。
+                    addon.action(screen, request -> request.setTakeItem(hit.item()));
+                }
+            }
+            case VIEW -> {
+                if (left && carrying) {
+                    storeInto(hit.container());
+                }
+            }
+            default -> {}
+        }
+        return true;
+    }
+
+    private void storeInto(String container) {
+        // 光标上的物品放进指定的这件容器，位置和朝向由服务器找。
+        orientation = 0;
+        submit(DragTransfer.newBuilder().setCursor(true /* cursor */).setBag(automatic(container)));
     }
 
     private boolean overVanillaFrame(double x, double y) {
@@ -449,7 +679,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         }
         String bag = player.pick(x, y);
         if (!bag.isEmpty()) {
-            if (cursor.isEmpty()) {
+            if (cursor.isEmpty() && simpleShown()) {
+                // 简化视图里点身上的容器：栏滚到它那一块。
+                simple.reveal(place(), bag);
+            } else if (cursor.isEmpty()) {
                 open(bag);
             } else {
                 var target = automatic(bag);
@@ -545,11 +778,12 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             selection = DragTransfer.newBuilder()
                     .setItem(item)
                     .build();
+            // 命中用的是上一帧的投影，这件物品可能刚被服务器移走：找不到就按原始朝向，提交后由服务器拒绝。
             orientation = volume.state().getItemsList().stream()
                     .filter(value -> value.getId().equals(item))
                     .findFirst()
-                    .orElseThrow()
-                    .getOrientation();
+                    .map(value -> value.getOrientation())
+                    .orElse(0);
             if (quickMove()) {
                 submit(selection.toBuilder().setPlayerInventory(true /* playerInventory */));
             }
@@ -621,12 +855,17 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     }
 
     private BagDestination automatic(String container) {
-        // 模型落点不提交切片和格位，服务端保留朝向搜索完整容量。
-        return BagDestination.newBuilder()
+        // 自动落点不提交切片和格位：服务端先按这里给的朝向搜完整容量，放不下再试其余朝向。
+        var destination = BagDestination.newBuilder()
                 .setContainer(container)
                 .setOrientation(orientation)
                 .setAutoPlace(true /* autoPlace */)
-                .build();
+                .setAnyOrientation(true /* anyOrientation */);
+        if (container.equals(Volumes.CARRIED)) {
+            // 没指定哪一件时，先试玩家设成「优先存入」的那件。
+            destination.setPreferred(volume.preferredContainer());
+        }
+        return destination.build();
     }
 
     private BagDestination manual(double x, double y) {
@@ -788,13 +1027,18 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         }
         var info = infoButtonArea();
         boolean onInfo = x >= info.left() && x < info.right() && y >= info.top() && y < info.bottom();
-        return onInfo || inScene(x, y);
+        boolean onSwitch = viewSwitchShown() && ViewGlyphs.contains(viewSwitchX(), viewSwitchY(), x, y);
+        return onInfo || onSwitch || inScene(x, y);
     }
 
     private boolean inScene(double x, double y) {
         var layout = layout();
         if (layout.player().contains(x, y)) {
             return true;
+        }
+        if (simpleShown()) {
+            // 随身容器栏以外的右侧空地不是场景：带着物品点在那里照原版算界面外。
+            return simple.frame(place()).contains(x, y);
         }
         return layout.interior().contains(x, y);
     }
@@ -822,6 +1066,11 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             if (body >= 0) {
                 return source.setBodyDestination(bodySlot(body));
             }
+        }
+        if (simpleShown()) {
+            // 栏里没有具体格位：松在哪一块上就放进哪件容器。
+            var hit = simple.hit(place(), x, y);
+            return hit.onBlock() ? source.setBag(automatic(hit.container())) : null;
         }
         var target = manual(x, y);
         if (target != null) {
@@ -885,6 +1134,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         if (enabled() && player.scrollEquipmentMenu(amount)) {
             return true;
         }
+        if (simpleShown()) {
+            // 栏上的滚轮翻块；栏外的留给原版。
+            return simple.scroll(place(), x, y, amount);
+        }
         if (enabled() && !active.isEmpty() && !minimized && viewport().contains(x, y)) {
             var interior = interiors.get(active);
             if (interior != null) {
@@ -896,6 +1149,12 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     }
 
     public boolean key(KeyEvent event) {
+        // 打开背包键按一下松开关页：这里只记按下，松开在 tick 里看。页面没显示场景时也算。
+        if (volume.openKey().matches(event)) {
+            openKeyHold.pressed();
+        } else if (volume.quickMoveHeld()) {
+            openKeyHold.usedAsModifier();
+        }
         // 旋转键沿用 BS3D 配置，只有选中物品时消费输入。
         if (!enabled()) {
             return false;
@@ -910,6 +1169,11 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                 || Minecraft.getInstance().options.keyInventory.matches(event)) {
             resetCapture();
             return false;
+        }
+        if (event.key() == GLFW.GLFW_KEY_C && volume.quickMoveHeld() && simpleSwitchable()) {
+            // B+C：简化视图和完整视图互换，和栏上、右上角的按钮是同一件事。
+            switchView();
+            return true;
         }
         // 按住打开背包键（默认 B）+ R/T 才转物品，只在光标携物且鼠标位于内景时消费；
         // 不按 B 的 R/T 留给原版和别的模组（JEI 的 R/U、铁砧改名框打字）。
@@ -946,6 +1210,9 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     }
 
     private ItemStack hovered(double x, double y) {
+        if (simpleShown() && simple.frame(place()).contains(x, y)) {
+            return simple.stackAt(place(), x, y);
+        }
         if (layout().player().contains(x, y)) {
             String bag = player.pick(x, y);
             if (!bag.isEmpty()) {

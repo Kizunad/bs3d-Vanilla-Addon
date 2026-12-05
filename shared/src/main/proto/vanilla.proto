@@ -29,6 +29,8 @@ message BagDestination {
   int32 z = 4;
   uint32 orientation = 5; // BS3D OrthogonalRotation 的 0..23 索引。
   bool auto_place = 6; // 模型落点或 Shift 搬运使用完整容量自动寻位。
+  bool any_orientation = 7; // 只和 auto_place 一起用：先按 orientation 找，放不下再由服务端试其余朝向。
+  string preferred = 8; // 只在 container 为「随身」时用：先试这件容器（实例 UUID），放不下再照常规顺序找；空串表示没有。
 }
 message MenuSlot {
   int32 slot = 1; // 当前 AbstractContainerMenu 的 slot.id。

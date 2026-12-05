@@ -2,26 +2,62 @@ package dev.kizuna.bs3d.vanilla.client;
 
 import dev.kizuna.backpack3d.client.InteriorRenderer.Rect;
 
-/** GUI 逻辑像素布局；原版区域始终保留，空间不足时退回原版页面。 */
-public record StationLayout(Rect player, Rect interior, boolean visible) {
+/**
+ * GUI 逻辑像素布局；原版区域始终保留，空间不足时退回原版页面。
+ *
+ * @param player 左侧人物场景
+ * @param interior 右侧三维内景
+ * @param simple 简化视图里随身容器栏的起始位置和最小尺寸；内容多了栏在 interior 的范围里往下长。
+ *     和 interior 是同一块地方的两种呈现，同一时刻只画其中一种
+ */
+public record StationLayout(Rect player, Rect interior, Rect simple, boolean visible) {
     public static final int MARGIN_PIXELS = 8;
     public static final int HEADER_PIXELS = 18;
+    /** 随身容器栏和原版窗口同宽，窗口矮于这个高度时栏仍取这个高度。 */
+    public static final int SIMPLE_WIDTH_PIXELS = 176;
+    public static final int SIMPLE_HEIGHT_PIXELS = 166;
+    /** 随身容器栏最少要这么大：一列内景加顶行和状态行。小于它就不出栏，右侧照旧是手动内景。 */
+    public static final int SIMPLE_MIN_WIDTH_PIXELS = 96;
+    public static final int SIMPLE_MIN_HEIGHT_PIXELS = 96;
     private static final int MIN_SCENE_WIDTH_PIXELS = 96;
     private static final int MIN_SCENE_HEIGHT_PIXELS = 160;
 
+    /** 页面没有单独给随身容器栏划地方时，栏贴着内景区域的左上角。 */
+    public StationLayout(Rect player, Rect interior, boolean visible) {
+        this(player, interior, simpleInside(interior, interior.y(), SIMPLE_HEIGHT_PIXELS), visible);
+    }
+
     public static StationLayout beside(int width, int height, int menuLeft, int menuWidth) {
+        // 不知道原版窗口的上沿和高度时，按原版 E 页的高度居中摆。
+        return beside(width, height, new Rect(menuLeft, (height - SIMPLE_HEIGHT_PIXELS) / 2, menuWidth, SIMPLE_HEIGHT_PIXELS));
+    }
+
+    public static StationLayout beside(int width, int height, Rect menu) {
         // 不移动原版槽位和配方书按钮；两个附属场景只使用两侧剩余空间。
         int sceneHeight = Math.max(0, height - MARGIN_PIXELS * 2 - HEADER_PIXELS);
-        int leftWidth = Math.max(0, menuLeft - MARGIN_PIXELS * 2);
-        int right = menuLeft + menuWidth + MARGIN_PIXELS;
+        int leftWidth = Math.max(0, menu.x() - MARGIN_PIXELS * 2);
+        int right = menu.right() + MARGIN_PIXELS;
         int rightWidth = Math.max(0, width - right - MARGIN_PIXELS);
         boolean visible =
                 leftWidth >= MIN_SCENE_WIDTH_PIXELS
                         && rightWidth >= MIN_SCENE_WIDTH_PIXELS
                         && sceneHeight >= MIN_SCENE_HEIGHT_PIXELS;
-        return new StationLayout(
-                new Rect(MARGIN_PIXELS, HEADER_PIXELS, leftWidth, sceneHeight),
-                new Rect(right, HEADER_PIXELS, rightWidth, sceneHeight),
-                visible);
+        var interior = new Rect(right, HEADER_PIXELS, rightWidth, sceneHeight);
+        // 随身容器栏贴着原版窗口右边、上沿对齐，起始和窗口一样高（至少原版 E 页那么高）。
+        var simple = simpleInside(interior, menu.y(), Math.max(SIMPLE_HEIGHT_PIXELS, menu.height()));
+        return new StationLayout(new Rect(MARGIN_PIXELS, HEADER_PIXELS, leftWidth, sceneHeight), interior, simple, visible);
+    }
+
+    /** 在给定区域里摆随身容器栏：贴左边，上沿尽量取 top，宽高不超过区域也不超过栏的标准宽度。 */
+    public static Rect simpleInside(Rect area, int top, int height) {
+        int width = Math.min(SIMPLE_WIDTH_PIXELS, area.width());
+        int fitted = Math.min(height, area.height());
+        int y = Math.max(area.y(), Math.min(top, area.bottom() - fitted));
+        return new Rect(area.x(), y, Math.max(0, width), Math.max(0, fitted));
+    }
+
+    /** 这一页放得下随身容器栏。 */
+    public boolean simpleAvailable() {
+        return visible && simple.width() >= SIMPLE_MIN_WIDTH_PIXELS && simple.height() >= SIMPLE_MIN_HEIGHT_PIXELS;
     }
 }

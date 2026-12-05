@@ -9,7 +9,8 @@
     ],
     "client": [
       "dev.kizuna.bs3d.vanilla.smoke.VanillaSmokeClient",
-      "dev.kizuna.bs3d.vanilla.smoke.InputProbe"
+      "dev.kizuna.bs3d.vanilla.smoke.InputProbe",
+      "dev.kizuna.bs3d.vanilla.smoke.SimpleProbe"
     ]
   },
   "mixins": [

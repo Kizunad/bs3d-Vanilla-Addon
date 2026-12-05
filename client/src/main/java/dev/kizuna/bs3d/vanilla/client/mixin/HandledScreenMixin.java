@@ -152,6 +152,14 @@ public abstract class HandledScreenMixin extends Screen implements StationHost {
         }
     }
 
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void bs3dVanilla$tick(CallbackInfo callback) {
+        // 打开背包键「按一下松开关页」要逐 tick 看键有没有松开。
+        if (bs3dVanilla$panel != null) {
+            bs3dVanilla$panel.tick();
+        }
+    }
+
     @Inject(method = "removed", at = @At("HEAD"))
     private void bs3dVanilla$removed(CallbackInfo callback) {
         // 切换页面和游戏窗口关闭同样释放捕获，不能只处理键盘 ESC。

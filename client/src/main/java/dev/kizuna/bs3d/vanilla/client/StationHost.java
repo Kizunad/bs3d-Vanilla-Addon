@@ -1,5 +1,6 @@
 package dev.kizuna.bs3d.vanilla.client;
 
+import dev.kizuna.backpack3d.client.InteriorRenderer.Rect;
 import dev.kizuna.bs3d.vanilla.protocol.VanillaMenus;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -29,7 +30,8 @@ public interface StationHost {
     default StationLayout stationLayout() {
         // 默认场景使用原版工作站两侧，附属可为玩家 E 页提供专用区域。
         var screen = (AbstractContainerScreen<?>) this;
-        return StationLayout.beside(screen.width, screen.height, stationLeft(), stationWidth());
+        return StationLayout.beside(screen.width, screen.height,
+                new Rect(stationLeft(), stationTop(), stationWidth(), stationHeight()));
     }
 
     default boolean stationSlotVisible(Slot slot) {
@@ -55,5 +57,10 @@ public interface StationHost {
     default boolean stationSharedCursor() {
         // 默认光标由服务器同步；返回 false 表示光标只在客户端，携物时不能提交事务。
         return true;
+    }
+
+    default boolean stationSimple() {
+        // 右侧能不能用简化视图的随身容器栏。创造模式物品栏不出栏：那一页的光标只在客户端，右侧一直是手动内景。
+        return stationSharedCursor();
     }
 }

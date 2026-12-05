@@ -189,6 +189,8 @@ public final class VanillaSmokeClient implements ClientModInitializer {
                     return;
                 }
                 require(integrated == client.isLocalServer(), "运行模式错误");
+                // 这套冒烟对着手动内景做拖放；简化视图另有 SimpleProbe。
+                volume.bagView(dev.kizuna.backpack3d.client.BagView.VOLUME);
                 bag =
                         volume.state().getContainersList().stream()
                                 .filter(Container::getWorn)

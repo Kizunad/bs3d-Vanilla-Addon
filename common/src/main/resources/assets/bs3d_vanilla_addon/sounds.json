@@ -1,0 +1,7 @@
+{
+  "ui.store_rejected": {
+    "sounds": [
+      "bs3d_vanilla_addon:ui/store_rejected"
+    ]
+  }
+}

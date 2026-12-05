@@ -7,6 +7,7 @@ import dev.kizuna.backpack3d.protocol.StackCodec;
 import dev.kizuna.bs3d.vanilla.protocol.VanillaMessages;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.ActionRequest;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.MenuState;
+import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.Status;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.SubscribeRequest;
 import dev.kizuna.inventoryui.client.ClientBindings;
 import dev.kizuna.inventoryui.client.ClientModule;
@@ -22,6 +23,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -37,6 +39,36 @@ public final class VanillaClient implements ClientModule {
     private int pendingMenuSlot = -1;
     private String error = "";
     private long generation;
+    private boolean openedByKey;
+    /** 在途操作的来源是容器里的哪件物品；来源不是容器里的物品时为空串。 */
+    private String pendingItem = "";
+    private Rejection rejection = Rejection.NONE;
+    /** 简化视图的入口：打开带随身容器栏的玩家背包页。整个客户端只有这一个，BS3D 只登记一次。 */
+    private final VolumeModule.SimplePage simplePage = new VolumeModule.SimplePage() {
+        @Override
+        public boolean available(Minecraft client) {
+            // 创造模式物品栏没有简化视图；骑着带箱子的坐骑时背包页由服务器决定，也不走这里。
+            return client.player != null
+                    && client.gameMode != null
+                    && !client.player.hasInfiniteMaterials()
+                    && !client.gameMode.isServerControlledInventory();
+        }
+
+        @Override
+        public void open(Minecraft client) {
+            // 和原版按背包键开页是同一条路，只多记一笔「这页是打开背包键开的」。
+            openedByKey = true;
+            client.getTutorial().onOpenInventory();
+            client.gui.setScreen(new InventoryScreen(client.player));
+        }
+    };
+
+    /** 新建的页面问一次：它是不是打开背包键刚开出来的。问过即清。 */
+    boolean takeOpenedByKey() {
+        boolean value = openedByKey;
+        openedByKey = false;
+        return value;
+    }
 
     public static VanillaClient instance() {
         return instance;
@@ -67,6 +99,27 @@ public final class VanillaClient implements ClientModule {
     public void reject(String reason) {
         // 页面在本地拒绝的操作同样显示在反馈行，下一次提交意图时清除。
         error = reason;
+        rejected(-1, "", reason);
+    }
+
+    /**
+     * 最近一次被拒绝的操作。页面每帧看 serial 变没变，变了就出一次反馈（抖动、红边、失败声）。
+     *
+     * @param serial 每拒绝一次加一；0 表示这次连接里还没有过
+     * @param menuSlot 来源是原版格子时它在菜单里的槽号，否则为 -1
+     * @param item 来源是容器里的物品时它的实例号，否则为空串
+     * @param detail 原因
+     */
+    public record Rejection(long serial, int menuSlot, String item, String detail) {
+        static final Rejection NONE = new Rejection(0, -1, "", "");
+    }
+
+    public Rejection rejection() {
+        return rejection;
+    }
+
+    private void rejected(int menuSlot, String item, String detail) {
+        rejection = new Rejection(rejection.serial() + 1, menuSlot, item, detail);
     }
 
     @Override
@@ -87,6 +140,7 @@ public final class VanillaClient implements ClientModule {
                         .map(VolumeModule.class::cast)
                         .findFirst()
                         .orElseThrow();
+        volume.simplePage(simplePage);
         bind(
                 bindings,
                 VanillaMessages.SUBSCRIBE,
@@ -176,6 +230,7 @@ public final class VanillaClient implements ClientModule {
         if (transfer.hasSlot()) {
             pendingMenuSlot = transfer.getSlot().getSlot();
         }
+        pendingItem = transfer.hasItem() ? transfer.getItem() : request.getTakeItem();
         if (transfer.hasItem()) {
             volume.showPendingPreview(transfer.getItem());
         } else if (transfer.hasBody()) {
@@ -210,6 +265,7 @@ public final class VanillaClient implements ClientModule {
                                     && pending.equals(request.getOperation())) {
                                 pending = "";
                                 error = "操作未提交：" + result.code();
+                                rejected(pendingMenuSlot, pendingItem, error);
                                 clearPendingPreview();
                             }
                         });
@@ -227,6 +283,9 @@ public final class VanillaClient implements ClientModule {
         }
         if (next.getOperation().equals(pending)) {
             pending = "";
+            if (next.getStatus() == Status.REJECTED) {
+                rejected(pendingMenuSlot, pendingItem, next.getDetail());
+            }
             clearPendingPreview();
         }
     }
@@ -235,6 +294,7 @@ public final class VanillaClient implements ClientModule {
         // 终态或页面更换后恢复来源占位，不再执行排队的落点点击。
         volume.clearPendingPreview();
         pendingMenuSlot = -1;
+        pendingItem = "";
     }
 
     @Override
@@ -245,5 +305,6 @@ public final class VanillaClient implements ClientModule {
         state = MenuState.getDefaultInstance();
         this.runtime = null;
         error = "";
+        rejection = Rejection.NONE;
     }
 }

@@ -186,6 +186,8 @@ public final class InputProbe implements ClientModInitializer {
     // ---------------------------------------------------------------- 计划
 
     private void plan() {
+        // 这里的手势都是对着两侧三维场景做的：先把背包视图定成三维，B 开独立三维页，容器页右侧画三维内景。
+        VanillaClient.instance().volume().bagView(dev.kizuna.backpack3d.client.BagView.VOLUME);
         var pages = pages();
         var only = System.getProperty("vanilla.smoke.gestures", "");
         for (var page : pages) {

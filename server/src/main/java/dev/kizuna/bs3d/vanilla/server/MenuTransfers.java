@@ -220,6 +220,10 @@ final class MenuTransfers {
                 var cursor = player.containerMenu.getCarried();
                 ((ScreenHandlerAccess) player.inventoryMenu).bs3dVanilla$insertItem(
                         cursor, PLAYER_STORAGE_START, PLAYER_STORAGE_END, false /* fromLast */);
+                if (!cursor.isEmpty()) {
+                    // 并堆和空格都用完了还剩：整组不搬，调用方回滚；原因单独写，不和「目标槽位」混在一起。
+                    throw new IllegalArgumentException("物品栏没有空位");
+                }
             }
             default -> throw new IllegalArgumentException("缺少物品落点");
         }
@@ -243,6 +247,14 @@ final class MenuTransfers {
 
     static CursorTransfer.Request destination(long revision, BagDestination destination) {
         // 自动寻位由容器树处理，精确格位只在手动内景放置时传入。
+        if (destination.getAutoPlace() && destination.getAnyOrientation()) {
+            // 快速存入：先按原朝向找，放不下再试其余朝向；指定了优先容器就先试它。
+            return CursorTransfer.Request.autoStoreAnyOrientation(
+                    revision, destination.getContainer(), destination.getOrientation(), destination.getPreferred());
+        }
+        if (destination.getAnyOrientation() || !destination.getPreferred().isEmpty()) {
+            throw new IllegalArgumentException("试遍朝向和优先容器只能用在自动寻位上");
+        }
         if (destination.getAutoPlace()) {
             return CursorTransfer.Request.autoStore(revision, destination.getContainer(), destination.getOrientation());
         }

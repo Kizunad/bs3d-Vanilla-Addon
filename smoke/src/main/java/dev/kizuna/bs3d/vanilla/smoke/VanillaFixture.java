@@ -5,6 +5,7 @@ import dev.kizuna.backpack3d.protocol.StackCodec;
 import dev.kizuna.backpack3d.protocol.Volumes;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Item;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Mount;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Size;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.WornContainer;
 import dev.kizuna.backpack3d.server.PlayerAccount;
 import dev.kizuna.backpack3d.server.GroundInventory;
@@ -19,6 +20,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
@@ -37,6 +39,14 @@ import java.util.UUID;
 public final class VanillaFixture implements ModInitializer {
     // 夹具容器用 BS3D 自带的 Bong 灵草囊，腰挂。
     private static final Identifier POUCH = Identifier.fromNamespaceAndPath("bs3d", "herb_pouch");
+    private static final Identifier CHEST_BAG = Identifier.fromNamespaceAndPath("bs3d", "pi_nang_xiong_gua");
+    private static final Identifier BASKET = Identifier.fromNamespaceAndPath("bs3d", "gu_jia_bei_lou");
+    /** 世界名以它开头时用简化面板的夹具；SimpleProbe 建的世界都叫这个前缀。 */
+    public static final String SIMPLE_WORLD_PREFIX = "simple-";
+    /** 身上没有容器的那个世界。 */
+    public static final String SIMPLE_BARE_WORLD = "simple-bare";
+    /** 钓竿在背篓里顺着深度方向占三格，验「占几格都只画一格」。 */
+    private static final int ROD_CELLS = 3;
     private static final int FIXTURE_SLOT = 8;
     private static final int DISTANCE_BLOCKS = 2;
     private static final double BLOCK_CENTER = 0.5;
@@ -76,6 +86,9 @@ public final class VanillaFixture implements ModInitializer {
                                                     open(
                                                             context.getSource().getPlayerOrException(),
                                                             Blocks.CHEST)));
+                    command.then(
+                            Commands.literal("fill")
+                                    .executes(context -> fill(context.getSource().getPlayerOrException())));
                     dispatcher.register(command);
                     dispatcher.register(Commands.literal("vanilla-fixture-ground")
                             .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
@@ -105,6 +118,11 @@ public final class VanillaFixture implements ModInitializer {
         player.setGameMode(GameType.SURVIVAL);
         var account = new PlayerAccount(player);
         if (account.data().getRevision() > 0) {
+            return;
+        }
+        String save = world.getServer().getWorldData().getLevelName();
+        if (save.startsWith(SIMPLE_WORLD_PREFIX)) {
+            seedSimple(player, account, save.equals(SIMPLE_BARE_WORLD));
             return;
         }
         var pouch = ContainerItems.create(POUCH);
@@ -138,6 +156,92 @@ public final class VanillaFixture implements ModInitializer {
         } catch (IOException failure) {
             throw new UncheckedIOException(failure);
         }
+    }
+
+    /**
+     * 简化面板验收的随身物：腰间灵草囊、胸前皮囊、背后骨架背篓，背篓里另装一只灵草囊（子容器）。
+     * bare 为 true 时身上一件容器都没有，只留物品栏里的东西。
+     */
+    private static void seedSimple(ServerPlayer player, PlayerAccount account, boolean bare) {
+        var registries = player.registryAccess();
+        var slots = account.inventory();
+        for (int i = 0; i < slots.size(); i++) {
+            slots.set(i, ItemStack.EMPTY);
+        }
+        slots.set(0, new ItemStack(Items.IRON_INGOT, INGOT_COUNT));
+        slots.set(1, new ItemStack(Items.BREAD, STONE_COUNT));
+        var data = account.data().toBuilder().setRevision(1).clearWorn();
+        if (!bare) {
+            var pouch = ContainerItems.create(POUCH);
+            ContainerItems.setContents(pouch, List.of(
+                    stored(pouch, 0, 0, 0, Volumes.UNIT, new ItemStack(Items.OAK_LOG, LOG_COUNT), registries),
+                    stored(pouch, 0, 0, 1, Volumes.UNIT, new ItemStack(Items.WHEAT_SEEDS, STONE_COUNT), registries),
+                    stored(pouch, 0, 1, 0, Volumes.UNIT, new ItemStack(Items.STRING, INGOT_COUNT), registries)));
+            var chest = ContainerItems.create(CHEST_BAG);
+            ContainerItems.setContents(chest, List.of(
+                    stored(chest, 0, 0, 0, Volumes.UNIT, new ItemStack(Items.FLINT_AND_STEEL), registries),
+                    stored(chest, 1, 0, 0, Volumes.UNIT, new ItemStack(Items.COMPASS), registries)));
+            var inner = ContainerItems.create(POUCH);
+            ContainerItems.setContents(inner, List.of(
+                    stored(inner, 0, 0, 0, Volumes.UNIT, new ItemStack(Items.GOLD_NUGGET, STONE_COUNT), registries)));
+            var basket = ContainerItems.create(BASKET);
+            var innerSize = ContainerItems.definition(inner).outside();
+            var rod = Volumes.size(1, 1, ROD_CELLS);
+            ContainerItems.setContents(basket, List.of(
+                    // 子容器占背篓底层一角；实例号必须是它自己的容器身份。
+                    Item.newBuilder()
+                            .setId(ContainerItems.identity(inner))
+                            .setContainer(ContainerItems.identity(basket))
+                            .setSize(innerSize)
+                            .setBaseSize(innerSize)
+                            .setStackNbt(StackCodec.encode(inner, registries))
+                            .build(),
+                    stored(basket, 2, 0, 0, rod, new ItemStack(Items.FISHING_ROD), registries),
+                    stored(basket, 0, 2, 0, Volumes.UNIT, new ItemStack(Items.COBBLESTONE, 32), registries),
+                    stored(basket, 1, 2, 0, Volumes.UNIT, new ItemStack(Items.TORCH, 16), registries),
+                    stored(basket, 2, 1, 0, Volumes.UNIT, new ItemStack(Items.COOKED_BEEF, STONE_COUNT), registries),
+                    stored(basket, 0, 2, 1, Volumes.UNIT, new ItemStack(Items.IRON_PICKAXE), registries),
+                    stored(basket, 1, 2, 1, Volumes.UNIT, new ItemStack(Items.WATER_BUCKET), registries)));
+            data.addWorn(worn(Mount.WAIST_RIGHT_FRONT, pouch, registries))
+                    .addWorn(worn(Mount.TORSO_FRONT, chest, registries))
+                    .addWorn(worn(Mount.TORSO_BACK, basket, registries));
+        }
+        try {
+            account.commit(data.build(), slots);
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    private static Item stored(ItemStack container, int x, int y, int z, Size size, ItemStack stack,
+                               net.minecraft.core.RegistryAccess registries) {
+        return Item.newBuilder()
+                .setId(UUID.randomUUID().toString())
+                .setContainer(ContainerItems.identity(container))
+                .setCell(Volumes.cell(x, y, z))
+                .setSize(size)
+                .setBaseSize(size)
+                .setStackNbt(StackCodec.encode(stack, registries))
+                .build();
+    }
+
+    private static WornContainer worn(Mount mount, ItemStack stack, net.minecraft.core.RegistryAccess registries) {
+        return WornContainer.newBuilder()
+                .setMount(mount)
+                .setStackNbt(StackCodec.encode(stack, registries))
+                .build();
+    }
+
+    private static int fill(ServerPlayer player) {
+        // 把物品栏和快捷栏的空格全塞满泥土：之后从容器取任何别的物品都没有空位，也并不进已有的堆。
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
+            if (inventory.getItem(slot).isEmpty()) {
+                inventory.setItem(slot, new ItemStack(Items.DIRT, Items.DIRT.getDefaultMaxStackSize()));
+            }
+        }
+        player.inventoryMenu.broadcastChanges();
+        return 1;
     }
 
     private static int open(ServerPlayer player, Block block) {
