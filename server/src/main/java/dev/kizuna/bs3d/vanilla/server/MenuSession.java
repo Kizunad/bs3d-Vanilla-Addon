@@ -121,7 +121,16 @@ final class MenuSession implements ServerModuleSession<ServerPlayer> {
         }
         var player = connection.context();
         ItemStack moved;
-        if (action.hasTransfer()) {
+        if (action.hasTakeCount()) {
+            // 按数量取出：光标必须空着（数量条只在空手时出），放不下所取的数量由 BS3D 整笔拒绝并给出原因。
+            if (!handler.getCarried().isEmpty()) {
+                throw new IllegalArgumentException("请先放下光标中的物品");
+            }
+            var take = action.getTakeCount();
+            moved = InventoryAccess.takeStored(player, action.getInventoryRevision(), take.getItem(), take.getCount());
+            handler.sendAllDataToRemote();
+            player.inventoryMenu.broadcastChanges();
+        } else if (action.hasTransfer()) {
             moved = MenuTransfers.apply(player, action);
         } else {
             CursorTransfer.Request exchange = exchange(action);
@@ -156,7 +165,8 @@ final class MenuSession implements ServerModuleSession<ServerPlayer> {
                 || !action.getTransfer().getBody().getUnknownFields().asMap().isEmpty()
                 || !action.getTransfer().getDestination().getUnknownFields().asMap().isEmpty()
                 || !action.getTransfer().getBodyDestination().getUnknownFields().asMap().isEmpty()
-                || !action.getOpenScene().getUnknownFields().asMap().isEmpty()) {
+                || !action.getOpenScene().getUnknownFields().asMap().isEmpty()
+                || !action.getTakeCount().getUnknownFields().asMap().isEmpty()) {
             throw new IllegalArgumentException("请求包含未定义字段");
         }
         if (action.getActionCase() == ActionRequest.ActionCase.ACTION_NOT_SET) {

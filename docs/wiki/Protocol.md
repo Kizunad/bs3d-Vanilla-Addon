@@ -1,6 +1,6 @@
 # 通信契约
 
-业务源为 `shared/src/main/proto/vanilla.proto`，包 `kizuna.bs3d.vanilla.v1`，业务版本 4。外层复用 Framework wire v2，模块 `bs3d_vanilla:menus`，不注册额外网络通道。两端须同步更新，并使用业务协议 v9 的 BS3D 未发布源码。
+业务源为 `shared/src/main/proto/vanilla.proto`，包 `kizuna.bs3d.vanilla.v1`，业务版本 5。外层复用 Framework wire v2，模块 `bs3d_vanilla:menus`，不注册额外网络通道。两端须同步更新，并使用业务协议 v9 的 BS3D 未发布源码。
 
 | 消息 | 方向 | 内容 |
 | --- | --- | --- |
@@ -19,6 +19,7 @@
 `oneof action`：
 
 - `transfer`：原版槽位/模型部位/内景/光标来源，以及原版槽位/部位/容器/穿戴/自动原版库存落点。容器收纳使用 auto_place；随身快捷目标为 carried。`BagDestination.any_orientation`（字段 7）让服务端在原朝向放不下时试其余朝向，`BagDestination.preferred`（字段 8）是随身自动存入时先试的容器 UUID；两个字段只能和 auto_place 一起用，否则拒绝「试遍朝向和优先容器只能用在自动寻位上」。含义与 BS3D `MoveRequest` 的同名字段一致。落点是自动原版库存而物品栏放不完时拒绝「物品栏没有空位」，物品留在容器里。
+- `take_count`（业务版本 5 新增）：`TakeCount { item, count }`，从随身容器的一组普通物品里取出 `count` 个直接进物品栏，不经过光标；光标上带着物品时拒绝「请先放下光标中的物品」。服务端调 BS3D 的 `InventoryAccess.takeStored`：先并进同种没满的栈，再占空格；剩下的留在原格位，实例 UUID 不变。物品栏放不下 `count` 个时整笔拒绝，原因是「物品栏最多还能放 N 个」（一个都放不下是「物品栏没有空位」），不少取。容器、穿戴物品和地面背包里的物品不走这里，客户端对它们仍发 `transfer` 的 `item → player_inventory` 整组取回。
 - `open_scene`：当前页面首次显示场景时申请附近地面根的访问租约，不携带容器 UUID 或世界坐标。关闭页面释放租约。
 - `take_item`：随身树中的物品实例 UUID，取出整栈到空光标。
 - `store_cursor`：容器 UUID、X/Y/Z 格坐标及 0..23 朝向，存入整个真实光标栈。

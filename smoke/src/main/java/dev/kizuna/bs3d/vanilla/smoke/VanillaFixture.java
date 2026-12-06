@@ -56,6 +56,8 @@ public final class VanillaFixture implements ModInitializer {
     private static final double BLOCK_CENTER = 0.5;
     private static final int PLATFORM_RADIUS = 3;
     private static final int PLATFORM_Y = 64;
+    /** tight 命令之后，物品栏里的圆石还并得进这么多个。 */
+    public static final int TIGHT_ROOM = 3;
     private static final int LOG_COUNT = 4;
     private static final int INGOT_COUNT = 2;
     private static final int STONE_COUNT = 5;
@@ -101,6 +103,9 @@ public final class VanillaFixture implements ModInitializer {
                     command.then(
                             Commands.literal("fill")
                                     .executes(context -> fill(context.getSource().getPlayerOrException())));
+                    command.then(
+                            Commands.literal("tight")
+                                    .executes(context -> tight(context.getSource().getPlayerOrException())));
                     dispatcher.register(command);
                     dispatcher.register(Commands.literal("vanilla-fixture-ground")
                             .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
@@ -254,6 +259,21 @@ public final class VanillaFixture implements ModInitializer {
         }
         player.inventoryMenu.broadcastChanges();
         return 1;
+    }
+
+    private static int tight(ServerPlayer player) {
+        // 把物品栏里那堆圆石补到只差 TIGHT_ROOM 个就满：物品栏塞满以后，圆石还并得进这么多个，再多就放不下。
+        var inventory = player.getInventory();
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++) {
+            ItemStack stack = inventory.getItem(slot);
+            if (stack.is(Items.COBBLESTONE)) {
+                stack.setCount(stack.getMaxStackSize() - TIGHT_ROOM);
+                inventory.setChanged();
+                player.inventoryMenu.broadcastChanges();
+                return 1;
+            }
+        }
+        throw new IllegalStateException("物品栏里没有圆石，没法留出只差几个的空");
     }
 
     private static int open(ServerPlayer player, Block block) {

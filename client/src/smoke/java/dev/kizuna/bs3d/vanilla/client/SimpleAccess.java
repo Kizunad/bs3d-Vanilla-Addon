@@ -47,6 +47,90 @@ public final class SimpleAccess {
         return panel.simple().titlePoint(panel.place(), container);
     }
 
+    /** 物品在内景里露出来、点得到的一个点；一点都没露出来返回 null。 */
+    public static double[] visiblePoint(AbstractContainerScreen<?> screen, String item) {
+        var panel = panel(screen);
+        return panel.simple().visiblePoint(panel.place(), item);
+    }
+
+    /** 某一块内景的中心；没排出来返回 null。 */
+    public static double[] wellPoint(AbstractContainerScreen<?> screen, String container) {
+        var panel = panel(screen);
+        return panel.simple().wellPoint(panel.place(), container);
+    }
+
+    /** 某一块标题里展开三角的中心；这一块里没有内层容器返回 null。 */
+    public static double[] expandPoint(AbstractContainerScreen<?> screen, String container) {
+        var panel = panel(screen);
+        return panel.simple().expandPoint(panel.place(), container);
+    }
+
+    /** 滚轮高亮的那件物品的实例号；没有高亮为空串。 */
+    public static String picked(AbstractContainerScreen<?> screen) {
+        return panel(screen).simple().picked();
+    }
+
+    /** 滚轮在这一块里换高亮时走的顺序。 */
+    public static List<String> pickOrder(AbstractContainerScreen<?> screen, String container) {
+        return panel(screen).simple().pickOrder(container);
+    }
+
+    /** 数量条开着没有。 */
+    public static boolean takeOpen(AbstractContainerScreen<?> screen) {
+        return panel(screen).simple().take() != null;
+    }
+
+    /** 数量条是对哪件物品开的；没开为空串。 */
+    public static String takeItem(AbstractContainerScreen<?> screen) {
+        var take = panel(screen).simple().take();
+        return take == null ? "" : take.item();
+    }
+
+    /** 数量条上现在选的数量；数字框删空了是 0，没开是 -1。 */
+    public static int takeValue(AbstractContainerScreen<?> screen) {
+        var take = panel(screen).simple().take();
+        return take == null ? -1 : take.quantity().value();
+    }
+
+    /** 数量条最多能选多少；没开是 -1。 */
+    public static int takeMax(AbstractContainerScreen<?> screen) {
+        var take = panel(screen).simple().take();
+        return take == null ? -1 : take.quantity().max();
+    }
+
+    /** 数量条最上面写的物品名；数量条没开时是空串。 */
+    public static String takeName(AbstractContainerScreen<?> screen) {
+        return panel(screen).simple().takeName();
+    }
+
+    /** 悬停清单上一次画到的下沿（GUI 像素）。 */
+    public static int listBottom(AbstractContainerScreen<?> screen) {
+        return panel(screen).simple().listBottom();
+    }
+
+    /** 状态行的上沿（GUI 像素）。 */
+    public static int statusTop(AbstractContainerScreen<?> screen) {
+        return panel(screen).simple().statusTop();
+    }
+
+    /** 数量条是不是只能整组取（容器本身、地面背包里的物品）。 */
+    public static boolean takeFixed(AbstractContainerScreen<?> screen) {
+        var take = panel(screen).simple().take();
+        return take != null && take.whole() && take.quantity().fixed();
+    }
+
+    /** 数量条滑槽上数量占 fraction（0 到 1）时滑块中心的位置。 */
+    public static double[] takeSliderPoint(AbstractContainerScreen<?> screen, double fraction) {
+        var panel = panel(screen);
+        return panel.simple().takeSliderPoint(panel.place(), fraction);
+    }
+
+    /** 数量条上「取出」（confirm 为 true）或「取消」按钮的中心。 */
+    public static double[] takeButtonPoint(AbstractContainerScreen<?> screen, boolean confirm) {
+        var panel = panel(screen);
+        return panel.simple().takeButtonPoint(panel.place(), confirm);
+    }
+
     /** 栏上「改用完整视图」按钮的中心。 */
     public static double[] fullViewPoint(AbstractContainerScreen<?> screen) {
         var panel = panel(screen);

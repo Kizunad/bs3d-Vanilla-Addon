@@ -230,7 +230,8 @@ public final class VanillaClient implements ClientModule {
         if (transfer.hasSlot()) {
             pendingMenuSlot = transfer.getSlot().getSlot();
         }
-        pendingItem = transfer.hasItem() ? transfer.getItem() : request.getTakeItem();
+        pendingItem = transfer.hasItem() ? transfer.getItem()
+                : request.hasTakeCount() ? request.getTakeCount().getItem() : request.getTakeItem();
         if (transfer.hasItem()) {
             volume.showPendingPreview(transfer.getItem());
         } else if (transfer.hasBody()) {

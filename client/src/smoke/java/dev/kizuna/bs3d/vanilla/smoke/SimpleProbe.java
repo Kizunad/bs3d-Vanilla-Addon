@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 
 import net.fabricmc.api.ClientModInitializer;
@@ -91,6 +92,17 @@ public final class SimpleProbe implements ClientModInitializer {
     private static final int BREAD_SLOT = 1;
     private static final String INVENTORY_FULL = "物品栏没有空位";
     private static final String NOTHING_FITS = "随身容器里放不下";
+    private static final int KEY_RETURN = 0xff0d;
+    private static final int KEY_BACKSPACE = 0xff08;
+    private static final int KEY_DIGIT_0 = 0x30;
+    /** 滚轮和数量条那一段用的是夹具放在背篓里的那组圆石；至少要这么多个，滑块和打字才试得出区别。 */
+    private static final int WHEEL_MIN_COUNT = 16;
+    /** 滚轮高亮最多滚这么多格还没到要的那件就算坏了：一块里的物品远没有这么多。 */
+    private static final int WHEEL_TURNS_MAX = 24;
+    /** 数量条那一段先后取出的三笔：打字取、点按钮取、被拒绝以后改小了再取。 */
+    private static final int TYPED_COUNT = 10;
+    private static final int BUTTON_COUNT = 1;
+    private static final String ROOM_LEFT = "物品栏最多还能放 " + VanillaFixture.TIGHT_ROOM + " 个";
     /** 核对栏底颜色时取的点：离栏的左上角这么多 GUI 像素，在边线以内、文字以外。 */
     private static final int STYLE_SAMPLE_INSET = 4;
     /** 截图里的颜色和主题令牌允许差这么多（每个通道）：栏底是上下渐变，取样点不在最顶上。 */
@@ -139,6 +151,16 @@ public final class SimpleProbe implements ClientModInitializer {
     /** chooseVisibleItem 选中的物品实例号和它当时的栈。 */
     private String chosen = "";
     private ItemStack chosenStack = ItemStack.EMPTY;
+    /** 滚轮和数量条那一段用的那组圆石：实例号、所在容器、一开始的数量。 */
+    private String wheelItem = "";
+    private String wheelContainer = "";
+    private int wheelFull;
+    /** 指针上一次被挪到窗口里的哪个像素；操作过程图旁边记下来，接片子时把指针画上去。 */
+    private int pointerX;
+    private int pointerY;
+    private int ops;
+    /** 内层容器在背篓的内景里有没有露出来、点得到。 */
+    private boolean innerVisible;
 
     @Override
     public void onInitializeClient() {
@@ -301,6 +323,7 @@ public final class SimpleProbe implements ClientModInitializer {
             require(carries(client, chosenStack), "取出的物品应当整组回到物品栏：" + chosenStack);
             return true;
         });
+        wheelAndQuantity();
         // 物品栏塞满后再取：拒绝，库存不变，状态行写原因，那一块描红边。
         step("fill inventory", client -> {
             client.getConnection().sendCommand("vanilla-fixture fill");
@@ -336,6 +359,7 @@ public final class SimpleProbe implements ClientModInitializer {
             apply(STYLES.getFirst());
         }
         step("reason fades out", client -> SimpleAccess.status(page(client)).isEmpty());
+        countRejected();
 
         // 点栏上的按钮换到完整视图：偏好立刻落盘，背包页换成独立的三维页。
         point("pointer on full-view button", client -> SimpleAccess.fullViewPoint(page(client)));
@@ -507,6 +531,420 @@ public final class SimpleProbe implements ClientModInitializer {
         close();
     }
 
+    // ---------------------------------------------------------------- 滚轮高亮和按数量取出
+
+    /**
+     * 物品栏还有空位时：鼠标停在背篓的内景上滚滚轮，在这一块的物品之间换高亮；高亮到圆石后右键出数量条，
+     * 拖滑块、打数字、滚轮加减、Esc 和「取消」都不动库存，回车和「取出」按所选数量取。全程是真的滚轮、鼠标键和键盘。
+     */
+    private void wheelAndQuantity() {
+        step("choose the stack for wheel and quantity", client -> {
+            for (var item : volume().state().getItemsList()) {
+                if (volume().stack(item.getId()).is(Items.COBBLESTONE)) {
+                    wheelItem = item.getId();
+                    wheelContainer = item.getContainer();
+                    wheelFull = volume().stack(wheelItem).getCount();
+                    require(wheelFull >= WHEEL_MIN_COUNT, "夹具里的圆石应当不少于 " + WHEEL_MIN_COUNT + " 个，实际 "
+                            + wheelFull);
+                    require(wheelContainer.equals(worn(Mount.TORSO_BACK)), "夹具里的圆石应当在背篓里");
+                    return true;
+                }
+            }
+            throw new IllegalStateException("夹具里应当有一组圆石");
+        });
+        point("pointer in the basket well", client -> SimpleAccess.wellPoint(page(client), wheelContainer));
+        step("nothing picked before the wheel turns", client -> {
+            require(SimpleAccess.picked(page(client)).isEmpty(), "还没滚滚轮时不该有高亮");
+            return true;
+        });
+        op("hover");
+        act("wheel down once", () -> input.click(XInput.WHEEL_DOWN));
+        step("wheel down picks the first item", client -> {
+            var order = SimpleAccess.pickOrder(page(client), wheelContainer);
+            require(order.size() > 2, "背篓里应当有三件以上的东西，实际 " + order.size());
+            require(order.getFirst().equals(SimpleAccess.picked(page(client))),
+                    "第一次往下滚应当高亮这一块的第一件，实际高亮的是 " + SimpleAccess.picked(page(client)));
+            return true;
+        });
+        op("pick-first");
+        act("wheel up once", () -> input.click(XInput.WHEEL_UP));
+        step("wheel up wraps to the last item", client -> {
+            var order = SimpleAccess.pickOrder(page(client), wheelContainer);
+            require(order.getLast().equals(SimpleAccess.picked(page(client))),
+                    "在第一件上往上滚应当绕到最后一件，实际高亮的是 " + SimpleAccess.picked(page(client)));
+            return true;
+        });
+        op("pick-last");
+        wheelTo("wheel down to the cobblestone", () -> wheelItem);
+        step("picking moves nothing", client -> {
+            requireCounts(client, wheelFull, 0);
+            require(!SimpleAccess.takeOpen(page(client)), "只滚滚轮不该出数量条");
+            return true;
+        });
+        shot("flat-wheel-pick.png");
+        sweep("wheel-pick");
+        step("pick survives the style changes", client -> {
+            require(wheelItem.equals(SimpleAccess.picked(page(client))), "换界面风格不该丢掉滚轮高亮");
+            return true;
+        });
+        op("pick-stack");
+
+        // 右键高亮的那一件：出数量条，默认整组。
+        act("right-click the picked stack", () -> input.click(XInput.RIGHT));
+        step("quantity bar opens on the whole stack", client -> {
+            requireBar(client, wheelFull, wheelFull);
+            require(!SimpleAccess.takeFixed(page(client)), "一组圆石的数量应当可以改");
+            String name = volume().stack(wheelItem).getHoverName().getString();
+            require(name.equals(SimpleAccess.takeName(page(client))),
+                    "数量条上应当写着「" + name + "」，实际：" + SimpleAccess.takeName(page(client)));
+            requireCounts(client, wheelFull, 0);
+            return true;
+        });
+        shot("flat-take-bar.png");
+        sweep("take-bar");
+        op("bar-open");
+
+        // 按住滑块拖：最左是 1 个，最右是整组，中间是一半上下；松开以后再挪鼠标不改数量。
+        point("pointer on the slider middle", client -> SimpleAccess.takeSliderPoint(page(client), 0.5));
+        act("press on the slider", () -> input.button(XInput.LEFT, true));
+        step("pressing sets about half", client -> {
+            requireHalf(client);
+            return true;
+        });
+        point("drag to the left end", client -> SimpleAccess.takeSliderPoint(page(client), 0));
+        step("left end is one", client -> {
+            requireBar(client, 1, wheelFull);
+            return true;
+        });
+        op("slide-one");
+        point("drag to the right end", client -> SimpleAccess.takeSliderPoint(page(client), 1));
+        step("right end is the whole stack", client -> {
+            requireBar(client, wheelFull, wheelFull);
+            return true;
+        });
+        op("slide-all");
+        point("drag back to the middle", client -> SimpleAccess.takeSliderPoint(page(client), 0.5));
+        act("release the slider", () -> input.button(XInput.LEFT, false));
+        point("move with the button up", client -> SimpleAccess.takeSliderPoint(page(client), 0));
+        step("moving with the button up changes nothing", client -> {
+            requireHalf(client);
+            return true;
+        });
+        op("slide-half");
+
+        // 打数字：拖过滑块以后第一个数字是替换，后面的接在后头；退格删一位。滚轮往上加一个、往下减一个。
+        key("type 1", KEY_DIGIT_0 + 1);
+        key("type 2", KEY_DIGIT_0 + 2);
+        step("typed twelve", client -> {
+            requireBar(client, 12, wheelFull);
+            return true;
+        });
+        op("typed-12");
+        key("backspace", KEY_BACKSPACE);
+        key("type 0", KEY_DIGIT_0);
+        step("backspace then zero makes ten", client -> {
+            requireBar(client, TYPED_COUNT, wheelFull);
+            return true;
+        });
+        act("wheel down on the bar", () -> input.click(XInput.WHEEL_DOWN));
+        act("wheel down on the bar again", () -> input.click(XInput.WHEEL_DOWN));
+        act("wheel up on the bar", () -> input.click(XInput.WHEEL_UP));
+        step("wheel took two off and put one back", client -> {
+            requireBar(client, TYPED_COUNT - 1, wheelFull);
+            return true;
+        });
+        op("wheel-9");
+
+        // Esc 只收数量条：页面还开着，库存没动，高亮还在。
+        point("pointer back in the well", client -> SimpleAccess.wellPoint(page(client), wheelContainer));
+        key("escape closes the bar", XInput.ESCAPE);
+        step("escape closed only the bar", client -> {
+            require(client.gui.screen() instanceof InventoryScreen, "数量条开着时按 Esc 不该把背包页关掉");
+            require(!SimpleAccess.takeOpen(page(client)), "按 Esc 应当收起数量条");
+            require(wheelItem.equals(SimpleAccess.picked(page(client))), "收起数量条以后高亮应当还在");
+            requireCounts(client, wheelFull, 0);
+            return true;
+        });
+        op("escaped");
+
+        // 再开一次，打 10 回车：取走 10 个，剩下的留在原处，页面不关。
+        act("right-click again", () -> input.click(XInput.RIGHT));
+        step("bar opens on the whole stack again", client -> {
+            requireBar(client, wheelFull, wheelFull);
+            return true;
+        });
+        key("type 1 again", KEY_DIGIT_0 + 1);
+        key("type 0 again", KEY_DIGIT_0);
+        op("typed-10");
+        confirmByEnter("enter takes ten");
+        step("ten taken, the rest stays", client -> {
+            requireCounts(client, wheelFull - TYPED_COUNT, TYPED_COUNT);
+            require(!SimpleAccess.takeOpen(page(client)), "取出以后数量条应当收起");
+            require(client.gui.screen() instanceof InventoryScreen && SimpleAccess.shown(page(client)),
+                    "按数量取出以后背包页应当还开着");
+            return true;
+        });
+        op("took-10");
+
+        // 「取消」按钮：收起，不动库存。
+        wheelTo("pick the cobblestone for cancel", () -> wheelItem);
+        act("right-click for cancel", () -> input.click(XInput.RIGHT));
+        step("bar opens on what is left", client -> {
+            requireBar(client, wheelFull - TYPED_COUNT, wheelFull - TYPED_COUNT);
+            return true;
+        });
+        point("pointer on cancel", client -> SimpleAccess.takeButtonPoint(page(client), false /* confirm */));
+        op("on-cancel");
+        act("click cancel", () -> input.click(XInput.LEFT));
+        step("cancel closed the bar and moved nothing", client -> {
+            require(!SimpleAccess.takeOpen(page(client)), "点「取消」应当收起数量条");
+            requireCounts(client, wheelFull - TYPED_COUNT, TYPED_COUNT);
+            return true;
+        });
+
+        // 「取出」按钮：滑块点到最左，取 1 个。
+        point("pointer back in the well for the button", client -> SimpleAccess.wellPoint(page(client), wheelContainer));
+        wheelTo("pick the cobblestone for the button", () -> wheelItem);
+        act("right-click for the button", () -> input.click(XInput.RIGHT));
+        point("pointer on the slider left end", client -> SimpleAccess.takeSliderPoint(page(client), 0));
+        act("click the slider left end", () -> input.click(XInput.LEFT));
+        step("a click on the slider sets one", client -> {
+            requireBar(client, BUTTON_COUNT, wheelFull - TYPED_COUNT);
+            return true;
+        });
+        point("pointer on take", client -> SimpleAccess.takeButtonPoint(page(client), true /* confirm */));
+        op("on-take");
+        step("click take", client -> {
+            input.click(XInput.LEFT);
+            wait = QUICK_TICKS;
+            return true;
+        });
+        step("click take: reply arrived", client -> !VanillaClient.instance().busy());
+        step("one more taken by the button", client -> {
+            requireCounts(client, wheelFull - TYPED_COUNT - BUTTON_COUNT, TYPED_COUNT + BUTTON_COUNT);
+            require(!SimpleAccess.takeOpen(page(client)), "取出以后数量条应当收起");
+            return true;
+        });
+        op("took-1");
+
+        // 高亮到内层容器本身：数量条只有整件，滑块和数字框不可改。
+        point("pointer back in the well for the inner pouch", client -> SimpleAccess.wellPoint(page(client), wheelContainer));
+        wheelTo("wheel to the inner pouch", SimpleProbe::child);
+        act("right-click the picked inner pouch", () -> input.click(XInput.RIGHT));
+        step("a container is taken whole", client -> {
+            require(SimpleAccess.takeOpen(page(client)) && child().equals(SimpleAccess.takeItem(page(client))),
+                    "右键高亮的内层容器应当出它的数量条");
+            require(SimpleAccess.takeFixed(page(client)), "容器本身只能整件取，数量应当不可改");
+            return true;
+        });
+        key("type on the fixed bar", KEY_DIGIT_0 + 5);
+        step("typing does not change a fixed bar", client -> {
+            requireBar(client, 1, 1);
+            return true;
+        });
+        shot("flat-take-whole.png");
+        op("whole");
+        key("escape closes the fixed bar", XInput.ESCAPE);
+        step("fixed bar closed", client -> !SimpleAccess.takeOpen(page(client)));
+
+        // 鼠标离开这一块，高亮就没了。
+        awayFromPanel();
+        step("pick cleared after the pointer leaves", client -> {
+            require(SimpleAccess.picked(page(client)).isEmpty(), "鼠标离开这一块以后不该还留着高亮");
+            return true;
+        });
+
+        // 没有高亮时右键内层容器：还是展开、收起它的块。内层容器压在背篓底层，被上面的东西挡得一点不露时点不到，
+        // 这一小段就不做，并在日志里写明；小三角那一段不受影响。
+        step("find the inner pouch in the well", client -> {
+            double[] gui = SimpleAccess.visiblePoint(page(client), child());
+            innerVisible = gui != null;
+            if (!innerVisible) {
+                System.out.println("SIMPLE_PROBE skipped right-click on the inner pouch: it is fully covered");
+                return true;
+            }
+            moveTo(client, gui);
+            settle();
+            return true;
+        });
+        step("right-click the inner pouch without a pick", client -> {
+            if (innerVisible) {
+                input.click(XInput.RIGHT);
+                settle();
+            }
+            return true;
+        });
+        step("inner block folded", client -> {
+            if (!innerVisible) {
+                return true;
+            }
+            require(!SimpleAccess.takeOpen(page(client)), "没有高亮时右键不该出数量条");
+            require(!SimpleAccess.blocks(page(client)).contains(child()), "没有高亮时右键内层容器应当收起它的块");
+            return true;
+        });
+        step("right-click the inner pouch again", client -> {
+            if (innerVisible) {
+                input.click(XInput.RIGHT);
+                settle();
+            }
+            return true;
+        });
+        step("inner block unfolded", client -> {
+            require(SimpleAccess.blocks(page(client)).contains(child()), "再右键一次应当展开它的块");
+            return true;
+        });
+
+        // 标题旁的小三角：左键收起、展开这一块里的内层容器。
+        point("pointer on the expand glyph", client -> SimpleAccess.expandPoint(page(client), wheelContainer));
+        act("click the expand glyph", () -> input.click(XInput.LEFT));
+        step("glyph folded the inner block", client -> {
+            require(!SimpleAccess.blocks(page(client)).contains(child()), "点小三角应当收起内层容器的块");
+            return true;
+        });
+        op("glyph-folded");
+        act("click the expand glyph again", () -> input.click(XInput.LEFT));
+        step("glyph unfolded the inner block", client -> {
+            require(SimpleAccess.blocks(page(client)).contains(child()), "再点小三角应当展开内层容器的块");
+            return true;
+        });
+        awayFromPanel();
+    }
+
+    /**
+     * 物品栏塞满、圆石那堆只差几个就满时：整组取放不下，整笔拒绝，原因里写最多还能放几个，库存不动；
+     * 把数量改成正好那么多就取得出来。
+     */
+    private void countRejected() {
+        step("leave room for a few", client -> {
+            client.getConnection().sendCommand("vanilla-fixture tight");
+            return true;
+        });
+        step("inventory is full except a few in one stack", client -> {
+            require(client.player.getInventory().getFreeSlot() < 0, "物品栏应当没有空格");
+            return carried(client) == Items.COBBLESTONE.getDefaultMaxStackSize() - VanillaFixture.TIGHT_ROOM;
+        });
+        int stored = TYPED_COUNT + BUTTON_COUNT;
+        point("pointer in the well with a tight inventory", client -> SimpleAccess.wellPoint(page(client), wheelContainer));
+        wheelTo("pick the cobblestone with a tight inventory", () -> wheelItem);
+        act("right-click with a tight inventory", () -> input.click(XInput.RIGHT));
+        step("bar opens on what is left in the basket", client -> {
+            requireBar(client, wheelFull - stored, wheelFull - stored);
+            return true;
+        });
+        confirmByEnter("enter asks for more than fits");
+        step("whole take rejected with the room in the reason", client -> {
+            require(volume().stack(wheelItem).getCount() == wheelFull - stored,
+                    "放不下所选的数量应当整笔拒绝，容器里应当还是 " + (wheelFull - stored) + " 个");
+            require(carried(client) == Items.COBBLESTONE.getDefaultMaxStackSize() - VanillaFixture.TIGHT_ROOM,
+                    "被拒绝以后物品栏里的圆石不该变，实际 " + carried(client));
+            require(ROOM_LEFT.equals(VanillaClient.instance().rejection().detail()),
+                    "拒绝原因应当是「" + ROOM_LEFT + "」，实际：" + VanillaClient.instance().rejection().detail());
+            require(ROOM_LEFT.equals(SimpleAccess.status(page(client))),
+                    "状态行应当写着原因，实际：" + SimpleAccess.status(page(client)));
+            return true;
+        });
+        step("the list stays above the reason", client -> {
+            int bottom = SimpleAccess.listBottom(page(client));
+            int top = SimpleAccess.statusTop(page(client));
+            require(bottom > 0, "高亮还在，悬停清单应当画着");
+            require(bottom <= top, "悬停清单盖住了状态行：清单下沿 " + bottom + "，状态行上沿 " + top);
+            return true;
+        });
+        shot("flat-take-reject.png");
+        op("rejected");
+        wheelTo("pick the cobblestone after the rejection", () -> wheelItem);
+        act("right-click after the rejection", () -> input.click(XInput.RIGHT));
+        key("type the room", KEY_DIGIT_0 + VanillaFixture.TIGHT_ROOM);
+        step("typed the room", client -> {
+            requireBar(client, VanillaFixture.TIGHT_ROOM, wheelFull - stored);
+            return true;
+        });
+        op("typed-room");
+        confirmByEnter("enter takes what fits");
+        step("exactly the room was taken", client -> {
+            require(volume().stack(wheelItem).getCount() == wheelFull - stored - VanillaFixture.TIGHT_ROOM,
+                    "容器里应当剩 " + (wheelFull - stored - VanillaFixture.TIGHT_ROOM) + " 个，实际 "
+                            + volume().stack(wheelItem).getCount());
+            require(carried(client) == Items.COBBLESTONE.getDefaultMaxStackSize(),
+                    "物品栏里那堆圆石应当正好满，实际 " + carried(client));
+            return true;
+        });
+        op("took-room");
+        awayFromPanel();
+        step("count reason fades out", client -> SimpleAccess.status(page(client)).isEmpty());
+    }
+
+    /** 滚轮一格一格往下滚，直到高亮的是 target 给的那件；指针要已经在那一块的内景上。 */
+    private void wheelTo(String name, Supplier<String> target) {
+        int[] turns = new int[1];
+        step(name, client -> {
+            if (target.get().equals(SimpleAccess.picked(page(client)))) {
+                settle();
+                return true;
+            }
+            if (turns[0]++ > WHEEL_TURNS_MAX) {
+                // 不用 IllegalStateException：那一种会被当成「还没到」再等半分钟。
+                throw new IllegalArgumentException(name + "：滚了 " + WHEEL_TURNS_MAX + " 格也没有高亮到 " + target.get()
+                        + "，现在高亮的是 " + SimpleAccess.picked(page(client)));
+            }
+            input.click(XInput.WHEEL_DOWN);
+            wait = SETTLE_TICKS;
+            return false;
+        });
+    }
+
+    private void key(String name, int keysym) {
+        act(name, () -> input.tap(keysym));
+    }
+
+    /** 数量条开着时按回车，等服务端的回执。等的刻数短，被拒绝时原因还没淡出就能截到。 */
+    private void confirmByEnter(String name) {
+        step(name + ": press enter", client -> {
+            input.tap(KEY_RETURN);
+            wait = QUICK_TICKS;
+            return true;
+        });
+        step(name + ": reply arrived", client -> !VanillaClient.instance().busy());
+    }
+
+    /** 存一张操作过程图，并把这时指针在窗口里的位置打进日志；接操作片子时按这个位置把指针画上去（截图里没有指针）。 */
+    private void op(String label) {
+        String name = String.format("op-%02d-%s.png", ++ops, label);
+        shot(name);
+        step("pointer logged for " + name, client -> {
+            System.out.println("SIMPLE_PROBE op " + name + " " + pointerX + " " + pointerY);
+            return true;
+        });
+    }
+
+    private void requireBar(Minecraft client, int value, int max) {
+        var screen = page(client);
+        require(SimpleAccess.takeOpen(screen), "数量条应当开着");
+        require(SimpleAccess.takeMax(screen) == max, "数量条最多应当是 " + max + "，实际 " + SimpleAccess.takeMax(screen));
+        require(SimpleAccess.takeValue(screen) == value,
+                "数量条上应当是 " + value + "，实际 " + SimpleAccess.takeValue(screen));
+    }
+
+    /** 滑块在正中间时数量是一半上下：指针落在整像素上，允许差一个。 */
+    private void requireHalf(Minecraft client) {
+        var screen = page(client);
+        require(SimpleAccess.takeOpen(screen), "数量条应当开着");
+        int half = 1 + Math.round((wheelFull - 1) / 2f);
+        require(Math.abs(SimpleAccess.takeValue(screen) - half) <= 1,
+                "滑块在中间时数量应当在 " + half + " 上下，实际 " + SimpleAccess.takeValue(screen));
+    }
+
+    /** 那组圆石在容器里和物品栏里各有多少。 */
+    private void requireCounts(Minecraft client, int stored, int carried) {
+        require(volume().stack(wheelItem).getCount() == stored,
+                "容器里的圆石应当是 " + stored + " 个，实际 " + volume().stack(wheelItem).getCount());
+        require(carried(client) == carried, "物品栏里的圆石应当是 " + carried + " 个，实际 " + carried(client));
+    }
+
+    private static int carried(Minecraft client) {
+        return client.player.getInventory().countItem(Items.COBBLESTONE);
+    }
+
     // ---------------------------------------------------------------- 界面风格
 
     /** 页面开着不动，六套风格挨个换，每套一张图；换完回到缺省那一套。没开风格这一项时什么都不做。 */
@@ -585,7 +1023,9 @@ public final class SimpleProbe implements ClientModInitializer {
         for (var item : volume().state().getItemsList()) {
             boolean container = volume().state().getContainersList().stream()
                     .anyMatch(value -> value.getId().equals(item.getId()));
-            if (!container && SimpleAccess.itemPoint(screen, item.getId()) != null) {
+            // 圆石留给滚轮和数量条那一段，这里不动它。
+            if (!container && !volume().stack(item.getId()).is(Items.COBBLESTONE)
+                    && SimpleAccess.itemPoint(screen, item.getId()) != null) {
                 chosen = item.getId();
                 chosenStack = volume().stack(chosen).copy();
                 return true;
@@ -720,7 +1160,9 @@ public final class SimpleProbe implements ClientModInitializer {
         int[] x = new int[1];
         int[] y = new int[1];
         GLFW.glfwGetWindowPos(window.handle(), x, y);
-        input.move(x[0] + 2, y[0] + window.getScreenHeight() - 2);
+        pointerX = 2;
+        pointerY = window.getScreenHeight() - 2;
+        input.move(x[0] + pointerX, y[0] + pointerY);
     }
 
     private void shot(String name) {
@@ -745,15 +1187,22 @@ public final class SimpleProbe implements ClientModInitializer {
         step(name, client -> {
             double[] gui = finder.apply(client);
             require(gui != null, name + "：要点的东西没有画出来");
-            var window = client.getWindow();
-            int[] x = new int[1];
-            int[] y = new int[1];
-            GLFW.glfwGetWindowPos(window.handle(), x, y);
-            int scale = window.getGuiScale();
-            input.move(x[0] + (int) Math.round(gui[0] * scale), y[0] + (int) Math.round(gui[1] * scale));
+            moveTo(client, gui);
             settle();
             return true;
         });
+    }
+
+    /** 指针挪到 GUI 坐标 gui 这一点上。 */
+    private void moveTo(Minecraft client, double[] gui) {
+        var window = client.getWindow();
+        int[] x = new int[1];
+        int[] y = new int[1];
+        GLFW.glfwGetWindowPos(window.handle(), x, y);
+        int scale = window.getGuiScale();
+        pointerX = (int) Math.round(gui[0] * scale);
+        pointerY = (int) Math.round(gui[1] * scale);
+        input.move(x[0] + pointerX, y[0] + pointerY);
     }
 
     /** 做一次输入，然后等画面和状态跟上。 */
@@ -781,10 +1230,10 @@ public final class SimpleProbe implements ClientModInitializer {
                     return false;
                 }
                 // 失败时不把按着的键留在 Xvfb 里。
-                input.key(KEY_B, false);
+                releaseHeld();
                 throw failure;
             } catch (RuntimeException failure) {
-                input.key(KEY_B, false);
+                releaseHeld();
                 throw failure;
             }
             failingSince = 0;
@@ -794,6 +1243,11 @@ public final class SimpleProbe implements ClientModInitializer {
             }
             return done;
         });
+    }
+
+    private void releaseHeld() {
+        input.key(KEY_B, false);
+        input.button(XInput.LEFT, false);
     }
 
     // ---------------------------------------------------------------- 读状态

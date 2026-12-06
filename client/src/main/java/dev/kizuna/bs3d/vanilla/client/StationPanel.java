@@ -22,6 +22,7 @@ import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Container;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.BagDestination;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.PlayerSlot;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.OpenSceneRequest;
+import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.TakeCount;
 import dev.kizuna.bs3d.vanilla.client.mixin.RecipeBookScreenAccess;
 import dev.kizuna.inventoryui.client.InventoryUiClient;
 import dev.kizuna.inventoryui.client.status.StatusLayout.Area;
@@ -76,6 +77,8 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private boolean rotatingPlayer;
     private boolean rotatingInterior;
     private boolean sliding;
+    /** 正拖着数量条上的滑块。 */
+    private boolean slidingTake;
     private boolean moved;
     private boolean equipmentClick;
     private double pressX;
@@ -130,6 +133,8 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         boolean fromSimple = volume.bagView() == BagView.SIMPLE;
         resetCapture();
         simple.closeHelp();
+        simple.closeTake();
+        simple.clearPick();
         if (fromSimple && screen instanceof InventoryScreen) {
             // 玩家背包页换到完整视图：打开独立的三维页。先照原版关页，光标上的物品由服务器放回物品栏，再开。
             Minecraft.getInstance().player.closeContainer();
@@ -541,6 +546,12 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             owner = StationGesture.Owner.SCENE;
             return true;
         }
+        if (simpleShown() && simple.take() != null) {
+            // 数量条开着：这次按下只归它，点在外面就是取消。
+            owner = StationGesture.Owner.SCENE;
+            pressTake(x, y, button);
+            return true;
+        }
         var layout = layout();
         if (button == GLFW.GLFW_MOUSE_BUTTON_LEFT
                 && x >= screen.width - BUTTON_PIXELS - StationLayout.MARGIN_PIXELS
@@ -614,6 +625,13 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                     simple.toggleHelp();
                 }
             }
+            case EXPAND -> {
+                if (left && carrying) {
+                    storeInto(hit.container());
+                } else if (left) {
+                    simple.toggleChildren(hit.container());
+                }
+            }
             case TITLE -> {
                 if (left && carrying) {
                     storeInto(hit.container());
@@ -622,7 +640,11 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                 }
             }
             case ITEM -> {
-                if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+                if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && !carrying && simple.pickedIn(hit.container())) {
+                    // 滚轮高亮着这一块里的一件：右键对它开数量条（高亮的是内层容器时也是，数量固定为 1）。
+                    simple.openTake();
+                } else if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
+                    // 没有高亮：右键点内层容器照旧展开或收起它。
                     simple.toggleChild(hit);
                 } else if (left && carrying) {
                     storeInto(hit.container());
@@ -638,11 +660,79 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             case VIEW -> {
                 if (left && carrying) {
                     storeInto(hit.container());
+                } else if (button == GLFW.GLFW_MOUSE_BUTTON_RIGHT && !carrying && simple.pickedIn(hit.container())) {
+                    simple.openTake();
                 }
             }
             default -> {}
         }
         return true;
+    }
+
+    private void pressTake(double x, double y, int button) {
+        boolean left = button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
+        switch (simple.takePart(place(), x, y)) {
+            case SLIDER -> {
+                if (left) {
+                    slidingTake = true;
+                    simple.slideTake(place(), x);
+                }
+            }
+            case CONFIRM -> {
+                if (left) {
+                    confirmTake();
+                }
+            }
+            case CANCEL, OUTSIDE -> simple.closeTake();
+            case INSIDE -> {}
+        }
+    }
+
+    /** 数量条点了「取出」或按了回车：数量有效就发请求并收起数量条；上一次操作还在等回执时不动。 */
+    private void confirmTake() {
+        var take = simple.take();
+        if (take == null || !take.quantity().valid() || addon.busy()) {
+            return;
+        }
+        if (take.whole()) {
+            // 容器本身、地面背包里的物品：走已有的整组取回。
+            orientation = 0;
+            submit(DragTransfer.newBuilder().setItem(take.item()).setPlayerInventory(true /* playerInventory */));
+        } else {
+            int count = take.quantity().value();
+            addon.action(screen, request -> request.setTakeCount(
+                    TakeCount.newBuilder().setItem(take.item()).setCount(count)));
+        }
+        simple.closeTake();
+    }
+
+    /** 数量条开着时的按键；返回 true 表示这个键被数量条用掉了。 */
+    private boolean keyTake(KeyEvent event) {
+        var take = simple.take();
+        int key = event.key();
+        if (key == GLFW.GLFW_KEY_ESCAPE) {
+            simple.closeTake();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+            confirmTake();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_BACKSPACE) {
+            take.quantity().backspace();
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_LEFT || key == GLFW.GLFW_KEY_RIGHT) {
+            take.quantity().nudge(key == GLFW.GLFW_KEY_RIGHT ? 1 : -1);
+            return true;
+        }
+        int digit = key >= GLFW.GLFW_KEY_0 && key <= GLFW.GLFW_KEY_9 ? key - GLFW.GLFW_KEY_0
+                : key >= GLFW.GLFW_KEY_KP_0 && key <= GLFW.GLFW_KEY_KP_9 ? key - GLFW.GLFW_KEY_KP_0 : -1;
+        if (digit >= 0) {
+            take.quantity().type(digit);
+            return true;
+        }
+        return false;
     }
 
     private void storeInto(String container) {
@@ -930,7 +1020,9 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         if (owner != StationGesture.Owner.SCENE) {
             return false;
         }
-        if (sliding) {
+        if (slidingTake) {
+            simple.slideTake(place(), x);
+        } else if (sliding) {
             ranges.get(active).drag(x);
             interiors.get(active).invalidateHits();
         } else if (rotatingPlayer) {
@@ -970,6 +1062,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             player.openEquipmentMenu(x, y);
         }
         boolean camera = sliding || rotatingPlayer || rotatingInterior;
+        slidingTake = false;
         sliding = false;
         rotatingPlayer = false;
         rotatingInterior = false;
@@ -1167,6 +1260,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             }
             return true;
         }
+        if (simpleShown() && simple.take() != null && keyTake(event)) {
+            // 数量条开着：Esc 是取消数量条，不关页；回车、数字、退格、左右方向键归数量条。
+            return true;
+        }
         if (event.key() == GLFW.GLFW_KEY_ESCAPE
                 || Minecraft.getInstance().options.keyInventory.matches(event)) {
             resetCapture();
@@ -1200,6 +1297,8 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         // 页面关闭立即释放地面访问，不让已消失的模型继续占用其他玩家的租约。
         volume.closeGround("");
         player.closeEquipmentMenu();
+        simple.closeTake();
+        simple.clearPick();
         resetCapture();
     }
 
@@ -1209,6 +1308,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         rotatingPlayer = false;
         rotatingInterior = false;
         sliding = false;
+        slidingTake = false;
     }
 
     private ItemStack hovered(double x, double y) {

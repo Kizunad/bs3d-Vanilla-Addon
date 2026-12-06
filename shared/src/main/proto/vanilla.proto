@@ -20,7 +20,12 @@ message ActionRequest {
     string cancel_operation = 9;
     DragTransfer transfer = 10; // 松开时一次提交来源与落点，拒绝时保留来源。
     OpenSceneRequest open_scene = 11; // 授权当前距离内可见的地面容器模型。
+    TakeCount take_count = 12; // 从随身容器的一组物品里取出指定数量，直接进物品栏，不经过光标。
   }
+}
+message TakeCount {
+  string item = 1; // 随身容器中的物品实例 UUID；容器、穿戴物品和地面背包里的物品不走这里。
+  int32 count = 2; // 1 到这组的数量。物品栏放不下这么多就整笔拒绝，不少取。
 }
 message BagDestination {
   string container = 1; // 当前已授权的随身或地面容器实例 UUID，不是物品类型 ID。

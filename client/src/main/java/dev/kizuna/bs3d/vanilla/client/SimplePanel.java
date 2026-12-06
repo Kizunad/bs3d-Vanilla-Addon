@@ -61,6 +61,28 @@ final class SimplePanel {
     private static final int REJECT_EDGE_PIXELS = 2;
     private static final int REJECT_DASH_PIXELS = 4;
     private static final int REJECT_GAP_PIXELS = 2;
+    /** 块标题里「展开内层容器」的小三角：占标题文字前面这么宽，三角本身这么大。 */
+    private static final int EXPAND_PIXELS = 8;
+    private static final int EXPAND_GLYPH_PIXELS = 5;
+    /** 悬停清单：一行多高、四周留多少、最多显示几行、离鼠标多远。 */
+    private static final int LIST_ROW_PIXELS = 10;
+    private static final int LIST_PAD_PIXELS = 3;
+    private static final int LIST_ROWS = 10;
+    private static final int LIST_OFFSET_PIXELS = 10;
+    /** 数量条：整块的宽高，和里面滑块、数字框、两个按钮的位置（相对数量条左上角）。 */
+    private static final int TAKE_WIDTH_PIXELS = 132;
+    private static final int TAKE_HEIGHT_PIXELS = 53;
+    private static final int TAKE_NAME_PIXELS = 11;
+    private static final int TAKE_PAD_PIXELS = 6;
+    private static final int TAKE_ROW_PIXELS = 12;
+    private static final int TAKE_SLIDER_PIXELS = 72;
+    private static final int TAKE_TRACK_PIXELS = 3;
+    private static final int TAKE_KNOB_WIDTH_PIXELS = 3;
+    private static final int TAKE_BOX_X = 84;
+    private static final int TAKE_BOX_PIXELS = 24;
+    private static final int TAKE_BUTTON_Y = 35;
+    private static final int TAKE_BUTTON_PIXELS = 57;
+    private static final int TAKE_EDGE_GAP_PIXELS = 2;
     private static final int TITLE_TEXT_X = 5;
     private static final int TITLE_TEXT_Y = 2;
     private static final int TITLE_GAP_PIXELS = 4;
@@ -103,6 +125,13 @@ final class SimplePanel {
     private int statusAge;
     /** 最近一次放不下时要抖的那一块；来源不是内景里的物品时为空串。 */
     private String shaken = "";
+    /** 滚轮高亮：哪一块里的哪一件物品；没有高亮时两个都是空串。 */
+    private String pickedContainer = "";
+    private String picked = "";
+    /** 悬停清单上一次画到的下沿（GUI 像素）；还没画过是 0。 */
+    private int listBottom;
+    /** 开着的数量条；没开是 null。 */
+    private Take take;
 
     /**
      * 页面给栏的地方。
@@ -115,11 +144,34 @@ final class SimplePanel {
     /** 一块要画的容器：depth 是嵌套层数。 */
     private record Block(Container container, int depth) {}
 
+    /**
+     * 开着的数量条。
+     *
+     * @param item 要取的那一组的实例号
+     * @param container 它所在的那一块
+     * @param quantity 现在选的数量
+     * @param whole 只能整组取（容器本身、地面背包里的物品）：确认时走整组取回
+     */
+    record Take(String item, String container, TakeQuantity quantity, boolean whole) {}
+
+    /** 数量条上能点到的东西。 */
+    enum TakePart {
+        /** 数量条外面。 */
+        OUTSIDE,
+        /** 数量条里的空白处。 */
+        INSIDE,
+        SLIDER,
+        CONFIRM,
+        CANCEL
+    }
+
     /** 栏上能点到的东西。 */
     enum Target {
         NONE,
         FULL_VIEW,
         INFO,
+        /** 块标题前面的小三角：展开或收起这一块里的内层容器。 */
+        EXPAND,
         TITLE,
         ITEM,
         /** 某一块的内景里，但没点在物品上。 */
@@ -184,6 +236,7 @@ final class SimplePanel {
             shown.add(block.container().getId());
         }
         interiors.keySet().retainAll(shown);
+        syncPick(shown);
         tiles = SimpleLayout.arrange(place.base().width() - SIDE_PIXELS * 2, entries);
         int content = SimpleLayout.height(tiles);
         int chrome = VIEWPORT_TOP + headerExtra + CONTENT_PAD_PIXELS * 2 + STATUS_PIXELS + BOTTOM_PAD_PIXELS;
@@ -205,6 +258,53 @@ final class SimplePanel {
                 collect(byId.get(item.getId()), depth + 1, byId, children, result);
             }
         }
+    }
+
+    /** 高亮和数量条跟着快照走：那一块不在了、那件物品不在了或数量变了，就收掉，不留在旧数据上。 */
+    private void syncPick(Set<String> shown) {
+        if (!picked.isEmpty() && (!shown.contains(pickedContainer) || !inContainer(picked, pickedContainer))) {
+            clearPick();
+        }
+        if (take != null && (!shown.contains(take.container()) || !inContainer(take.item(), take.container())
+                || volume.stack(take.item()).getCount() != take.quantity().max())) {
+            take = null;
+        }
+    }
+
+    private boolean inContainer(String item, String container) {
+        for (Item value : volume.state().getItemsList()) {
+            if (value.getId().equals(item)) {
+                return value.getContainer().equals(container);
+            }
+        }
+        return false;
+    }
+
+    /** 这一块里直接装着的内层容器。 */
+    private List<String> childContainers(String container) {
+        var result = new ArrayList<String>();
+        for (Item item : SimplePick.ordered(volume.state().getItemsList(), container)) {
+            if (isContainer(item.getId())) {
+                result.add(item.getId());
+            }
+        }
+        return result;
+    }
+
+    /** 这件容器是不是在地面背包里（它自己或它的某一级上级是地面上的根容器）。 */
+    private boolean grounded(String container) {
+        var byId = new HashMap<String, Container>();
+        for (Container value : volume.state().getContainersList()) {
+            byId.put(value.getId(), value);
+        }
+        Container current = byId.get(container);
+        while (current != null) {
+            if (current.getGrounded()) {
+                return true;
+            }
+            current = byId.get(current.getParent());
+        }
+        return false;
     }
 
     private boolean isContainer(String item) {
@@ -301,7 +401,9 @@ final class SimplePanel {
                 continue;
             }
             if (y < top + SimpleLayout.TITLE_PIXELS) {
-                return new Hit(Target.TITLE, tile.container(), "");
+                boolean onGlyph = x >= left + STRIP_WIDTH_PIXELS && x < left + TITLE_TEXT_X + EXPAND_PIXELS
+                        && !childContainers(tile.container()).isEmpty();
+                return new Hit(onGlyph ? Target.EXPAND : Target.TITLE, tile.container(), "");
             }
             // 物品的命中用上一帧画内景时算出的投影，和眼睛看到的是同一份。
             var interior = interiors.get(tile.container());
@@ -314,15 +416,36 @@ final class SimplePanel {
     /** 这一点上的物品；不在物品上返回空栈。给页面出原版物品提示用。 */
     ItemStack stackAt(Place place, double x, double y) {
         var hit = hit(place, x, y);
+        if (take != null || !picked.isEmpty()) {
+            // 滚轮高亮或数量条开着时，这一块由清单和数量条说明，不再叠一个原版提示。
+            return ItemStack.EMPTY;
+        }
         return hit.target() == Target.ITEM ? volume.stack(hit.item()) : ItemStack.EMPTY;
     }
 
     // ---------- 输入 ----------
 
+    /**
+     * 栏上的滚轮：数量条开着时加减数量；指着某一块的内景时在这块的物品之间换高亮（往下滚是下一件，到头绕回去）；
+     * 指着别处（顶行、块标题、块之间、状态行）时上下滚栏的内容。
+     */
     boolean scroll(Place place, double x, double y, double amount) {
         rebuild(place);
+        if (take != null) {
+            take.quantity().nudge(amount > 0 ? 1 : -1);
+            return true;
+        }
         if (!frame.contains(x, y)) {
             return false;
+        }
+        var hit = hit(place, x, y);
+        if (hit.target() == Target.ITEM || hit.target() == Target.VIEW) {
+            var ids = SimplePick.ordered(volume.state().getItemsList(), hit.container()).stream()
+                    .map(Item::getId).toList();
+            String current = pickedContainer.equals(hit.container()) ? picked : "";
+            picked = SimplePick.step(ids, current, amount < 0 /* forward */);
+            pickedContainer = picked.isEmpty() ? "" : hit.container();
+            return true;
         }
         scroll = SimpleLayout.clampScroll(scroll - (int) Math.round(amount * SimpleLayout.SCROLL_STEP_PIXELS),
                 SimpleLayout.height(tiles), contentHeight());
@@ -331,6 +454,139 @@ final class SimplePanel {
 
     void toggleHelp() {
         help = !help;
+    }
+
+    /** 现在滚轮高亮的那件物品在不在这一块里。 */
+    boolean pickedIn(String container) {
+        return !picked.isEmpty() && pickedContainer.equals(container);
+    }
+
+    /** 滚轮高亮的那件物品的实例号；没有高亮为空串。 */
+    String picked() {
+        return picked;
+    }
+
+    void clearPick() {
+        picked = "";
+        pickedContainer = "";
+    }
+
+    /**
+     * 对高亮的那件物品开数量条，默认选整组。容器本身和地面背包里的物品只能整组取，数量固定。
+     * 没有高亮时什么都不做。
+     */
+    void openTake() {
+        if (picked.isEmpty()) {
+            return;
+        }
+        int count = volume.stack(picked).getCount();
+        if (count < 1) {
+            return;
+        }
+        boolean whole = isContainer(picked) || grounded(pickedContainer);
+        take = new Take(picked, pickedContainer, whole ? TakeQuantity.whole(count) : new TakeQuantity(count), whole);
+        help = false;
+    }
+
+    /** 开着的数量条；没开返回 null。 */
+    Take take() {
+        return take;
+    }
+
+    void closeTake() {
+        take = null;
+    }
+
+    /** 数量条现在画在哪：贴着它那一块的内景上沿，左右居中，不出栏、不出屏幕。那一块没排出来或滚出视口时返回 null。 */
+    private Rect takeBounds() {
+        if (take == null) {
+            return null;
+        }
+        Rect view = viewport();
+        for (SimpleLayout.Tile tile : tiles) {
+            if (!tile.container().equals(take.container())) {
+                continue;
+            }
+            int wellTop = tileY(tile) + SimpleLayout.TITLE_PIXELS;
+            if (wellTop >= view.bottom() || tileY(tile) + tile.height() <= view.y()) {
+                return null;
+            }
+            var window = Minecraft.getInstance().getWindow();
+            int x = tileX(tile) + (tile.width() - TAKE_WIDTH_PIXELS) / 2;
+            if (frame.width() >= TAKE_WIDTH_PIXELS + 2 * TAKE_EDGE_GAP_PIXELS) {
+                // 两列时一块比数量条窄：数量条留在栏里，不压到左边的原版窗口上。
+                x = Math.max(frame.x() + TAKE_EDGE_GAP_PIXELS,
+                        Math.min(x, frame.right() - TAKE_EDGE_GAP_PIXELS - TAKE_WIDTH_PIXELS));
+            }
+            x = Math.max(TAKE_EDGE_GAP_PIXELS,
+                    Math.min(x, window.getGuiScaledWidth() - TAKE_EDGE_GAP_PIXELS - TAKE_WIDTH_PIXELS));
+            int y = Math.max(TAKE_EDGE_GAP_PIXELS, Math.min(wellTop + TAKE_EDGE_GAP_PIXELS,
+                    window.getGuiScaledHeight() - TAKE_EDGE_GAP_PIXELS - TAKE_HEIGHT_PIXELS));
+            return new Rect(x, y, TAKE_WIDTH_PIXELS, TAKE_HEIGHT_PIXELS);
+        }
+        return null;
+    }
+
+    private static Rect takeSlider(Rect bounds) {
+        return new Rect(bounds.x() + TAKE_PAD_PIXELS, bounds.y() + TAKE_PAD_PIXELS + TAKE_NAME_PIXELS,
+                TAKE_SLIDER_PIXELS, TAKE_ROW_PIXELS);
+    }
+
+    private static Rect takeBox(Rect bounds) {
+        return new Rect(bounds.x() + TAKE_BOX_X, bounds.y() + TAKE_PAD_PIXELS + TAKE_NAME_PIXELS, TAKE_BOX_PIXELS,
+                TAKE_ROW_PIXELS);
+    }
+
+    private static Rect takeConfirm(Rect bounds) {
+        return new Rect(bounds.x() + TAKE_PAD_PIXELS, bounds.y() + TAKE_BUTTON_Y, TAKE_BUTTON_PIXELS,
+                TAKE_ROW_PIXELS);
+    }
+
+    private static Rect takeCancel(Rect bounds) {
+        return new Rect(bounds.right() - TAKE_PAD_PIXELS - TAKE_BUTTON_PIXELS, bounds.y() + TAKE_BUTTON_Y,
+                TAKE_BUTTON_PIXELS, TAKE_ROW_PIXELS);
+    }
+
+    /** 这一点在数量条的哪一部分；数量条没开或没画出来时是 OUTSIDE。 */
+    TakePart takePart(Place place, double x, double y) {
+        rebuild(place);
+        Rect bounds = takeBounds();
+        if (bounds == null || !bounds.contains(x, y)) {
+            return TakePart.OUTSIDE;
+        }
+        if (takeConfirm(bounds).contains(x, y)) {
+            return TakePart.CONFIRM;
+        }
+        if (takeCancel(bounds).contains(x, y)) {
+            return TakePart.CANCEL;
+        }
+        if (takeSlider(bounds).contains(x, y)) {
+            return TakePart.SLIDER;
+        }
+        return TakePart.INSIDE;
+    }
+
+    /** 滑块被按在或拖到横坐标 x：按它在滑槽上的位置改数量。 */
+    void slideTake(Place place, double x) {
+        rebuild(place);
+        Rect bounds = takeBounds();
+        if (bounds == null) {
+            return;
+        }
+        Rect slider = takeSlider(bounds);
+        // 滑块中心能走的范围比滑槽两头各短半个滑块，鼠标对着的就是滑块中心。
+        double travel = slider.width() - TAKE_KNOB_WIDTH_PIXELS;
+        take.quantity().slide((x - slider.x() - TAKE_KNOB_WIDTH_PIXELS / 2.0) / travel);
+    }
+
+    /** 展开或收起这一块里的全部内层容器：有一件展开着就全收起，否则全展开。 */
+    void toggleChildren(String container) {
+        var children = childContainers(container);
+        if (children.stream().anyMatch(expanded::contains)) {
+            children.forEach(expanded::remove);
+        } else {
+            expanded.addAll(children);
+        }
     }
 
     /** 右键内景里的内层容器：展开或收起它的块。返回 true 表示点中的确实是一件容器。 */
@@ -397,6 +653,10 @@ final class SimplePanel {
         drawButtons(context, font, mouseX, mouseY, interactive);
         Rect view = viewport();
         Hit hovered = interactive ? hit(place, mouseX, mouseY) : Hit.NONE;
+        if (take == null && !picked.isEmpty() && !hovered.container().equals(pickedContainer)) {
+            // 高亮只在鼠标停在那一块上时有效，挪开就没了。
+            clearPick();
+        }
         if (help) {
             drawHelp(context, font, view);
         } else if (blocks.isEmpty()) {
@@ -413,9 +673,118 @@ final class SimplePanel {
             drawScrollbar(context, view);
         }
         drawStatus(context, font);
-        if (tooltips && hovered.target() == Target.TITLE) {
+        if (take != null) {
+            drawTake(context, font, mouseX, mouseY);
+        } else if (tooltips && hovered.target() == Target.TITLE) {
             drawTitleTooltip(context, font, hovered.container(), mouseX, mouseY);
+        } else if (tooltips && hovered.target() == Target.EXPAND) {
+            context.setTooltipForNextFrame(font, Component.literal(SimpleText.EXPAND_HINT), mouseX, mouseY);
+        } else if (tooltips && !help && (hovered.target() == Target.VIEW || pickedIn(hovered.container()))) {
+            drawList(context, font, hovered.container(), mouseX, mouseY);
         }
+    }
+
+    /**
+     * 悬停清单：鼠标停在一块的内景上（没指着具体物品），或者滚轮已经高亮了一件时，在鼠标旁边列出这一块里
+     * 直接装着的东西，一行一件，高亮的那一行亮着。内景里的物品画得小，认不清的时候看这里。
+     */
+    private void drawList(GuiGraphicsExtractor context, Font font, String container, int mouseX, int mouseY) {
+        var items = SimplePick.ordered(volume.state().getItemsList(), container);
+        if (items.isEmpty()) {
+            return;
+        }
+        int lit = -1;
+        var lines = new ArrayList<String>();
+        for (int index = 0; index < items.size(); index++) {
+            String id = items.get(index).getId();
+            if (id.equals(picked)) {
+                lit = index;
+            }
+            ItemStack stack = volume.stack(id);
+            lines.add(SimpleText.listRow(stack.getHoverName().getString(), stack.getCount()));
+        }
+        // 东西多了只显示一段，高亮的那一行保持在里面。
+        int first = Math.max(0, Math.min(Math.max(lit, 0) - LIST_ROWS / 2, lines.size() - LIST_ROWS));
+        int last = Math.min(lines.size(), first + LIST_ROWS);
+        int width = 0;
+        for (int index = first; index < last; index++) {
+            width = Math.max(width, font.width(lines.get(index)));
+        }
+        width += LIST_PAD_PIXELS * 2;
+        int height = (last - first) * LIST_ROW_PIXELS + LIST_PAD_PIXELS * 2;
+        var window = Minecraft.getInstance().getWindow();
+        int x = mouseX + LIST_OFFSET_PIXELS;
+        if (x + width > window.getGuiScaledWidth()) {
+            x = mouseX - LIST_OFFSET_PIXELS - width;
+        }
+        // 清单的下沿停在状态行上面：被拒绝的原因写在状态行里，不能让清单盖住。
+        int y = Math.max(0, Math.min(mouseY + LIST_OFFSET_PIXELS, listFloor() - height));
+        listBottom = y + height;
+        context.fill(x, y, x + width, y + height, color(ThemeTokens.MENU));
+        context.outline(x, y, width, height, color(ThemeTokens.MENU_BORDER));
+        for (int index = first; index < last; index++) {
+            int rowY = y + LIST_PAD_PIXELS + (index - first) * LIST_ROW_PIXELS;
+            if (index == lit) {
+                context.fill(x + 1, rowY - 1, x + width - 1, rowY + LIST_ROW_PIXELS - 1,
+                        color(ThemeTokens.CONTROL_HOVER));
+            }
+            context.text(font, lines.get(index), x + LIST_PAD_PIXELS, rowY,
+                    color(index == lit ? ThemeTokens.TEXT : ThemeTokens.MUTED_TEXT), false /* shadow */);
+        }
+    }
+
+    /** 清单最低能画到哪：状态行的上沿，再不够就是屏幕下沿。 */
+    private int listFloor() {
+        var window = Minecraft.getInstance().getWindow();
+        return Math.min(statusRow().y(), window.getGuiScaledHeight());
+    }
+
+    /** 数量条：最上面一行写取的是哪件，下面是滑块、数字框（后面写这组一共多少）、「取出」「取消」。画法是框架展开菜单的那一套令牌。 */
+    private void drawTake(GuiGraphicsExtractor context, Font font, int mouseX, int mouseY) {
+        Rect bounds = takeBounds();
+        if (bounds == null) {
+            return;
+        }
+        var quantity = take.quantity();
+        context.fill(bounds.x(), bounds.y(), bounds.right(), bounds.bottom(), color(ThemeTokens.MENU));
+        context.outline(bounds.x(), bounds.y(), bounds.width(), bounds.height(), color(ThemeTokens.MENU_BORDER));
+        context.text(font, fitted(font, takeName(), bounds.width() - TAKE_PAD_PIXELS * 2),
+                bounds.x() + TAKE_PAD_PIXELS, bounds.y() + TAKE_PAD_PIXELS - 1, color(ThemeTokens.TEXT),
+                false /* shadow */);
+        Rect slider = takeSlider(bounds);
+        int trackY = slider.y() + (slider.height() - TAKE_TRACK_PIXELS) / 2;
+        int knobX = slider.x() + (int) Math.round(quantity.fraction() * (slider.width() - TAKE_KNOB_WIDTH_PIXELS));
+        context.fill(slider.x(), trackY, slider.right(), trackY + TAKE_TRACK_PIXELS, color(ThemeTokens.PROGRESS_TRACK));
+        context.fill(slider.x(), trackY, knobX, trackY + TAKE_TRACK_PIXELS, color(ThemeTokens.PROGRESS_FILL));
+        context.fill(knobX, slider.y() + 1, knobX + TAKE_KNOB_WIDTH_PIXELS, slider.bottom() - 1,
+                color(quantity.fixed() ? ThemeTokens.MUTED_TEXT : ThemeTokens.TEXT));
+        Rect box = takeBox(bounds);
+        context.fill(box.x(), box.y(), box.right(), box.bottom(), color(ThemeTokens.CONTROL));
+        context.outline(box.x(), box.y(), box.width(), box.height(),
+                color(quantity.fixed() ? ThemeTokens.INVENTORY_BORDER : ThemeTokens.INVENTORY_HOVER_BORDER));
+        String number = quantity.text();
+        context.text(font, number, box.right() - 3 - font.width(number), box.y() + 2,
+                color(quantity.fixed() ? ThemeTokens.MUTED_TEXT : ThemeTokens.TEXT), false /* shadow */);
+        context.text(font, "/" + quantity.max(), box.right() + 2, box.y() + 2, color(ThemeTokens.MUTED_TEXT),
+                false /* shadow */);
+        drawTakeButton(context, font, takeConfirm(bounds), SimpleText.TAKE, quantity.valid(), mouseX, mouseY);
+        drawTakeButton(context, font, takeCancel(bounds), SimpleText.CANCEL, true /* enabled */, mouseX, mouseY);
+    }
+
+    /** 数量条正在取的那件物品的名字；数量条没开时是空串。 */
+    String takeName() {
+        return take == null ? "" : volume.stack(take.item()).getHoverName().getString();
+    }
+
+    private static void drawTakeButton(GuiGraphicsExtractor context, Font font, Rect button, String label,
+                                       boolean enabled, int mouseX, int mouseY) {
+        boolean over = enabled && button.contains(mouseX, mouseY);
+        context.fill(button.x(), button.y(), button.right(), button.bottom(),
+                color(over ? ThemeTokens.CONTROL_HOVER : ThemeTokens.CONTROL));
+        context.outline(button.x(), button.y(), button.width(), button.height(),
+                color(over ? ThemeTokens.INVENTORY_HOVER_BORDER : ThemeTokens.INVENTORY_BORDER));
+        context.text(font, label, button.x() + (button.width() - font.width(label)) / 2, button.y() + 2,
+                color(enabled ? ThemeTokens.TEXT : ThemeTokens.MUTED_TEXT), false /* shadow */);
     }
 
     private void drawFrame(GuiGraphicsExtractor context) {
@@ -543,7 +912,9 @@ final class SimplePanel {
         int wellTop = top + SimpleLayout.TITLE_PIXELS;
         // 内景的底和框架里的模型预览同一个底色；边是一圈细线，鼠标在这一块上时换成悬停边。
         context.fill(left, wellTop, left + tile.width(), top + tile.height(), color(ThemeTokens.PREVIEW_BACKGROUND));
-        String lit = hovered.target() == Target.ITEM && hovered.container().equals(id) ? hovered.item() : "";
+        // 亮哪一件：滚轮高亮的优先；没有高亮时是鼠标指着的那件。
+        String lit = pickedIn(id) ? picked
+                : hovered.target() == Target.ITEM && hovered.container().equals(id) ? hovered.item() : "";
         interior.drawFixed(context, volume, block.container(),
                 new Rect(left + shift, wellTop, tile.width(), tile.viewHeight()), NOWHERE, NOWHERE, lit,
                 tile.cellPixels());
@@ -624,6 +995,13 @@ final class SimplePanel {
         }
         String weight = weightText(id);
         int textLeft = left + TITLE_TEXT_X;
+        var children = childContainers(id);
+        if (!children.isEmpty()) {
+            // 这一块里有内层容器：标题前面一个小三角，朝右是都收着，朝下是有展开的。
+            drawExpandGlyph(context, textLeft, top + (SimpleLayout.TITLE_PIXELS - EXPAND_GLYPH_PIXELS) / 2,
+                    children.stream().anyMatch(expanded::contains));
+            textLeft += EXPAND_PIXELS;
+        }
         int room = right - textLeft;
         // 先保重量：名字和重量并排放不下时截短名字；连重量自己都放不下才不写重量。
         if (!weight.isEmpty() && font.width(weight) + TITLE_GAP_PIXELS + font.width("…") <= room) {
@@ -633,6 +1011,21 @@ final class SimplePanel {
         }
         context.text(font, fitted(font, title(block), room), textLeft, top + TITLE_TEXT_Y, color(ThemeTokens.TEXT),
                 false /* shadow */);
+    }
+
+    /** 用像素画的小三角，不依赖字体里有没有这个符号。open 为 true 朝下，否则朝右。 */
+    private static void drawExpandGlyph(GuiGraphicsExtractor context, int x, int y, boolean open) {
+        int tint = color(ThemeTokens.TEXT);
+        int half = EXPAND_GLYPH_PIXELS / 2;
+        for (int step = 0; step <= half; step++) {
+            if (open) {
+                // 朝下：第 step 行从两边各缩进 step。
+                context.fill(x + step, y + 1 + step, x + EXPAND_GLYPH_PIXELS - step, y + 2 + step, tint);
+            } else {
+                // 朝右：第 step 列从上下各缩进 step。
+                context.fill(x + 1 + step, y + step, x + 2 + step, y + EXPAND_GLYPH_PIXELS - step, tint);
+            }
+        }
     }
 
     private static String weightText(String container) {
@@ -750,6 +1143,15 @@ final class SimplePanel {
         context.text(font, fitted(font, status, row.width()), row.x(), row.y(), tint, false /* shadow */);
     }
 
+    /** 悬停清单上一次画到的下沿和状态行的上沿，验收用来核对清单没盖住状态行。 */
+    int listBottom() {
+        return listBottom;
+    }
+
+    int statusTop() {
+        return statusRow().y();
+    }
+
     private Rect statusRow() {
         return new Rect(frame.x() + SIDE_PIXELS, frame.bottom() - STATUS_PIXELS - BOTTOM_PAD_PIXELS + 1,
                 frame.width() - SIDE_PIXELS * 2, STATUS_PIXELS);
@@ -797,6 +1199,97 @@ final class SimplePanel {
             }
         }
         return null;
+    }
+
+    /**
+     * 物品在它那一块内景里露出来、点得到的一个点：每隔一个像素看一遍这块内景，取露出来的那些点里最靠中间的。
+     * 投影中心被别的物品挡住时 itemPoint 给不出来，这里还找得到；一点都没露出来返回 null。
+     */
+    double[] visiblePoint(Place place, String item) {
+        rebuild(place);
+        Rect view = viewport();
+        for (SimpleLayout.Tile tile : tiles) {
+            var interior = interiors.get(tile.container());
+            if (interior == null || !inContainer(item, tile.container())) {
+                continue;
+            }
+            var hits = new ArrayList<double[]>();
+            for (int y = tileY(tile) + SimpleLayout.TITLE_PIXELS; y < tileY(tile) + tile.height(); y++) {
+                for (int x = tileX(tile); x < tileX(tile) + tile.width(); x++) {
+                    if (view.contains(x, y) && interior.itemAt(x, y).equals(item)) {
+                        hits.add(new double[] {x, y});
+                    }
+                }
+            }
+            if (hits.isEmpty()) {
+                return null;
+            }
+            double centreX = hits.stream().mapToDouble(hit -> hit[0]).average().orElseThrow();
+            double centreY = hits.stream().mapToDouble(hit -> hit[1]).average().orElseThrow();
+            return hits.stream()
+                    .min(Comparator.comparingDouble(
+                            hit -> Math.hypot(hit[0] - centreX, hit[1] - centreY)))
+                    .orElseThrow();
+        }
+        return null;
+    }
+
+    /** 某一块内景的中心；没排出来或不在视口里返回 null。 */
+    double[] wellPoint(Place place, String container) {
+        rebuild(place);
+        Rect view = viewport();
+        for (SimpleLayout.Tile tile : tiles) {
+            if (tile.container().equals(container)) {
+                double x = tileX(tile) + tile.width() / 2.0;
+                double y = tileY(tile) + (SimpleLayout.TITLE_PIXELS + tile.height()) / 2.0;
+                return view.contains(x, y) ? new double[] {x, y} : null;
+            }
+        }
+        return null;
+    }
+
+    /** 某一块标题里展开三角的中心；这一块里没有内层容器、没排出来或不在视口里返回 null。 */
+    double[] expandPoint(Place place, String container) {
+        rebuild(place);
+        Rect view = viewport();
+        for (SimpleLayout.Tile tile : tiles) {
+            if (tile.container().equals(container) && !childContainers(container).isEmpty()) {
+                double x = tileX(tile) + TITLE_TEXT_X + EXPAND_GLYPH_PIXELS / 2.0;
+                double y = tileY(tile) + SimpleLayout.TITLE_PIXELS / 2.0;
+                return view.contains(x, y) ? new double[] {x, y} : null;
+            }
+        }
+        return null;
+    }
+
+    /** 滚轮在这一块里换高亮时走的顺序。 */
+    List<String> pickOrder(String container) {
+        return SimplePick.ordered(volume.state().getItemsList(), container).stream().map(Item::getId).toList();
+    }
+
+    /** 数量条滑槽上数量占 fraction（0 到 1）时滑块中心在哪；数量条没画出来返回 null。 */
+    double[] takeSliderPoint(Place place, double fraction) {
+        rebuild(place);
+        Rect bounds = takeBounds();
+        if (bounds == null) {
+            return null;
+        }
+        Rect slider = takeSlider(bounds);
+        double travel = slider.width() - TAKE_KNOB_WIDTH_PIXELS;
+        return new double[] {
+            slider.x() + TAKE_KNOB_WIDTH_PIXELS / 2.0 + fraction * travel, slider.y() + slider.height() / 2.0
+        };
+    }
+
+    /** 数量条上「取出」（confirm 为 true）或「取消」按钮的中心；数量条没画出来返回 null。 */
+    double[] takeButtonPoint(Place place, boolean confirm) {
+        rebuild(place);
+        Rect bounds = takeBounds();
+        if (bounds == null) {
+            return null;
+        }
+        Rect button = confirm ? takeConfirm(bounds) : takeCancel(bounds);
+        return new double[] {button.x() + button.width() / 2.0, button.y() + button.height() / 2.0};
     }
 
     /** 「改用完整视图」按钮的中心。 */
