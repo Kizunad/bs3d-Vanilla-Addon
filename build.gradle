@@ -9,6 +9,14 @@ ext {
     frameworkDir = kizunaWorkspace.directory('inventory-ui')
 }
 
+// -PsmokeBoth：一次 Gradle 调用同时跑专用服务端和客户端（:server:runSmoke 和 :client:runSmoke，要带 --parallel --max-workers=2）。
+// 两端共用一个随机空闲端口，不占用户可能在用的固定端口；要指定端口照旧传 -PsmokePort。
+if (hasProperty('smokeBoth') && !hasProperty('smokePort')) {
+    def socket = new ServerSocket(0, 1, InetAddress.getByName('127.0.0.1'))
+    ext.smokePort = socket.localPort.toString()
+    socket.close()
+}
+
 subprojects {
     apply plugin: 'net.fabricmc.fabric-loom'
     apply plugin: 'com.google.protobuf'

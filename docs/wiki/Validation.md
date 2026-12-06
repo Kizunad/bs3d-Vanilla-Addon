@@ -1,5 +1,26 @@
 # 验证记录
 
+## 2026-12-06：简化视图换成界面框架的画法，逐套风格验收
+
+`kz client <树> simple -- -PsmokeStyles`：在 `simple` 的步骤里，页面开着逐套换界面版本和主题（新版琉璃，旧版墨玉、宣纸、玄黄、深色、浅色），不关页、不重开，换完下一帧存一张 `styled-<场面>-<风格>.png`。场面八个：穿着三件容器、偏重、超载、快速存入之后、从容器取被拒绝、从格子存被拒绝、熔炉页、身上没有容器；共 48 张。
+
+- 每张存完都从 PNG 里读栏框内侧一点的颜色，要落在这套主题面板色的渐变范围里（容差 8）；换风格前后还要求屏幕对象没换，证明是原地生效。
+- 2026-12-06 真跑一次过：`SIMPLE_PROBE_OK 490 steps integrated`，13 张 `flat-*.png` 加 48 张 `styled-*.png`。不带 `-PsmokeStyles` 时步骤和以前一样（158 步）。
+- 负对照：把栏的外框改回填原版灰 `#C6C6C6`，同一条命令停在第一张 `styled-worn-modern-glass.png` 的栏底核对上。
+- 这一项只在单机内置服务端上跑；专用服务端那一项没有带 `-PsmokeStyles` 跑过。
+- 换风格的 mp4 是用这 48 张里的图接起来的，不是录屏。
+
+## 2026-12-05：简化视图验收加专用服务端一项
+
+`kz client <树> simple-dedicated`：一次 Gradle 调用同时跑 `:server:runSmoke` 和 `:client:runSmoke`（`--parallel --max-workers=2 -PsmokeBoth -PsmokeMode=dedicated -PsmokeProbe=simple`），不经 `scripts/smoke.py`。
+
+- 两端共用一个随机空闲端口；服务端的 `eula.txt`、`server.properties` 由构建脚本写进运行目录，世界名 `simple-full`，夹具照世界名给玩家穿上简化视图验收的那套容器。
+- 客户端等服务端日志出现 `Done` 再起；客户端结束后，构建脚本按服务端写在运行目录里的 `server.pid` 把它收掉（正常情况下客户端一断开服务端就自己保存退出）。服务端堆上限 1.5G。
+- `SimpleProbe` 连专用服务端时跑和单机相同的步骤，只少最后「身上没有容器」那一段：那一段要另开一个世界，专用服务端只有一个。所以 `flat-empty.png`、`flat-reject-slot.png` 两张只有单机出。
+- 这一项同时起服务端和客户端，提交时要在命令前带 `KZ_NEED_MB=11000`（清单项自己不带额度，不带就按默认的 8500 过内存门）。
+- 通过的记号是日志里的 `SIMPLE_PROBE_OK <步数> steps dedicated`；单机那一项打的是 `… steps integrated`，不会被当成专用服务端通过。
+- 2026-12-06 两项各真跑一次都过：专用服务端 `SIMPLE_PROBE_OK 133 steps dedicated`（11 张图），单机 `SIMPLE_PROBE_OK 158 steps integrated`（13 张图）。差的 25 步就是「身上没有容器」那一段。
+
 ## 2026-11-02：验收夹具改用灵草囊
 
 BS3D 删除草包、背篓、收纳箱，验收夹具的随身容器与地面放置容器由草包改为 BS3D 自带的 Bong 灵草囊（`bs3d:herb_pouch`，仍挂腰部右前）。正式代码不变。

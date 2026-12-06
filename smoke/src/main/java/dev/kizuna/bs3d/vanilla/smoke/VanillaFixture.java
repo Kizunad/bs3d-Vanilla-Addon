@@ -10,9 +10,11 @@ import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.WornContainer;
 import dev.kizuna.backpack3d.server.PlayerAccount;
 import dev.kizuna.backpack3d.server.GroundInventory;
 
+import net.fabricmc.api.EnvType;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -31,6 +33,8 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -58,6 +62,14 @@ public final class VanillaFixture implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        if (FabricLoader.getInstance().getEnvironmentType() == EnvType.SERVER) {
+            // 专用服务端把自己的 PID 写进运行目录：和客户端在同一次构建里跑时，构建脚本在客户端结束后按它收进程。
+            try {
+                Files.writeString(Path.of("server.pid"), Long.toString(ProcessHandle.current().pid()));
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+        }
         // 仅在隔离测试世界登记夹具命令，不改变生产模组的初始化。
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> seed(handler.player));
         CommandRegistrationCallback.EVENT.register(

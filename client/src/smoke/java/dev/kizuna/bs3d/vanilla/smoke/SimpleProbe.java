@@ -8,7 +8,11 @@ import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Container;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Mount;
 import dev.kizuna.bs3d.vanilla.client.SimpleAccess;
 import dev.kizuna.bs3d.vanilla.client.VanillaClient;
+import dev.kizuna.inventoryui.client.InventoryUiClient;
+import dev.kizuna.inventoryui.theme.ThemeTokens;
+import dev.kizuna.inventoryui.workspace.UiVersion;
 
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -18,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.function.Function;
+import javax.imageio.ImageIO;
 
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -26,11 +31,14 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
+import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractFurnaceScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.Difficulty;
@@ -52,6 +60,9 @@ import org.lwjgl.glfw.GLFW;
  * <p>验收机经常很慢（软件渲染、别的构建抢 CPU，一帧能拖到一两秒，客户端一帧里连补十个 tick）。所以这里不靠固定的刻数判断结果：
  * 每条核对在 {@link #GRACE_MILLIS} 之内反复看，到点还不对才算失败；输入之后除了等刻数还要等画出新的帧，截图才是这一步的画面；
  * 超时按「多久没有一步做完」算，不按总时长算。
+ *
+ * <p>加 -Dvanilla.smoke.styles=true 时多跑一遍界面风格：在几个固定的场面上不关页，把界面版本和主题挨个换成
+ * {@link #STYLES} 里的六套，每换一套出一张 styled-*.png，并从截图里取栏底的一个像素，核对它是这套主题的面板色。
  */
 public final class SimpleProbe implements ClientModInitializer {
     private static final String MODE = "simple";
@@ -80,6 +91,23 @@ public final class SimpleProbe implements ClientModInitializer {
     private static final int BREAD_SLOT = 1;
     private static final String INVENTORY_FULL = "物品栏没有空位";
     private static final String NOTHING_FITS = "随身容器里放不下";
+    /** 核对栏底颜色时取的点：离栏的左上角这么多 GUI 像素，在边线以内、文字以外。 */
+    private static final int STYLE_SAMPLE_INSET = 4;
+    /** 截图里的颜色和主题令牌允许差这么多（每个通道）：栏底是上下渐变，取样点不在最顶上。 */
+    private static final int STYLE_TOLERANCE = 8;
+    private static final int CHANNEL_MAX = 0xFF;
+
+    /** 一套界面风格：哪一版界面、哪个主题。slug 进截图文件名。 */
+    private record Style(String slug, UiVersion version, String theme) {}
+
+    /** 玩家能选到的六套：新版界面只有琉璃，旧版界面五个主题。第一套是缺省，扫完换回它。 */
+    private static final List<Style> STYLES = List.of(
+            new Style("modern-glass", UiVersion.MODERN, "kiui:glass"),
+            new Style("classic-ink-jade", UiVersion.CLASSIC, "kiui:ink_jade"),
+            new Style("classic-xuan-paper", UiVersion.CLASSIC, "kiui:xuan_paper"),
+            new Style("classic-xuan-huang", UiVersion.CLASSIC, "kiui:xuan_huang"),
+            new Style("classic-dark", UiVersion.CLASSIC, "kiui:dark"),
+            new Style("classic-light", UiVersion.CLASSIC, "kiui:light"));
 
     @FunctionalInterface
     private interface Step {
@@ -90,6 +118,13 @@ public final class SimpleProbe implements ClientModInitializer {
     private final Deque<Step> steps = new ArrayDeque<>();
     private final List<String> passed = new ArrayList<>();
     private final FixtureWeights weights = new FixtureWeights();
+    /**
+     * 单机内置服务端还是连专用服务端（-Dvanilla.smoke.mode，和常规冒烟同一个开关）。专用服务端只有一个世界，
+     * 夹具照世界名给玩家穿好容器；身上没有容器的那一段要另开一个世界，只在单机里跑。
+     */
+    private final boolean integrated = System.getProperty("vanilla.smoke.mode", "dedicated").equals("integrated");
+    /** 要不要多跑一遍六套界面风格。 */
+    private final boolean styled = Boolean.getBoolean("vanilla.smoke.styles");
     private XInput input;
     /** 世界画面画完的帧数。绘制和 tick 都在客户端主线程，不用同步。 */
     private long frames;
@@ -194,6 +229,7 @@ public final class SimpleProbe implements ClientModInitializer {
         });
         awayFromPanel();
         shot("flat-e-page.png");
+        sweep("worn");
 
         // 负重显示。这套环境没有装重量附属，数由 FixtureWeights 喂：先只有两个数（没有档位，负重条不亮），再三档各一张。
         step("weights without tiers", client -> {
@@ -218,12 +254,14 @@ public final class SimpleProbe implements ClientModInitializer {
             return true;
         });
         shot("flat-weight-heavy.png");
+        sweep("heavy");
         step("weights in the overloaded tier", client -> {
             weights.show(131_000, 236_000, FixtureWeights.TIERS);
             settle();
             return true;
         });
         shot("flat-weight-overloaded.png");
+        sweep("overloaded");
         step("weights off again", client -> {
             weights.clear();
             return true;
@@ -254,6 +292,7 @@ public final class SimpleProbe implements ClientModInitializer {
         });
         awayFromPanel();
         shot("flat-quick-store.png");
+        sweep("quick-store");
         // B+左键内景里的物品：整组取回物品栏。
         step("choose a visible stored item", this::chooseVisibleItem);
         quickClick("B+click stored item", client -> SimpleAccess.itemPoint(page(client), chosen));
@@ -280,6 +319,22 @@ public final class SimpleProbe implements ClientModInitializer {
             return true;
         });
         shot("flat-reject.png");
+        if (styled) {
+            // 拒绝的反馈只留三秒，等不到六套换完：每换一套再点一次，让它重新被拒绝。
+            for (Style style : STYLES) {
+                apply(style);
+                quickClick("B+click stored item again in " + style.slug(),
+                        client -> SimpleAccess.itemPoint(page(client), chosen));
+                step("rejected again in " + style.slug(), client -> {
+                    require(stored(chosen), "物品栏满时取出应当被拒绝，物品留在容器里：" + chosenStack);
+                    require(INVENTORY_FULL.equals(SimpleAccess.status(page(client))),
+                            "状态行应当写着原因，实际：" + SimpleAccess.status(page(client)));
+                    return true;
+                });
+                styledShot("reject", style);
+            }
+            apply(STYLES.getFirst());
+        }
         step("reason fades out", client -> SimpleAccess.status(page(client)).isEmpty());
 
         // 点栏上的按钮换到完整视图：偏好立刻落盘，背包页换成独立的三维页。
@@ -347,6 +402,7 @@ public final class SimpleProbe implements ClientModInitializer {
         });
         awayFromPanel();
         shot("flat-furnace.png");
+        sweep("furnace");
         chord("B+C on furnace page");
         step("furnace page switched in place to manual interior", client -> {
             require(client.gui.screen() instanceof AbstractFurnaceScreen<?>, "熔炉页换视图不该离开熔炉");
@@ -385,7 +441,27 @@ public final class SimpleProbe implements ClientModInitializer {
             client.resizeGui();
             return true;
         });
-        // 身上没有容器的世界。
+        if (integrated) {
+            bareWorld();
+        }
+        step("finish", client -> {
+            try {
+                Files.writeString(client.gameDirectory.toPath().resolve("simple-ok.txt"),
+                        "success=true\n" + String.join("\n", passed) + "\n");
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+            // 末尾带上运行模式：专用服务端那一项的清单只认 dedicated，跑成单机不能算过。
+            System.out.println("SIMPLE_PROBE_OK " + passed.size() + " steps "
+                    + (integrated ? "integrated" : "dedicated"));
+            client.disconnectFromWorld(ClientLevel.DEFAULT_QUIT_MESSAGE);
+            client.stop();
+            return true;
+        });
+    }
+
+    /** 身上没有容器的世界：空状态，和没处可放时的拒绝。 */
+    private void bareWorld() {
         step("leave world", client -> {
             client.disconnectFromWorld(ClientLevel.DEFAULT_QUIT_MESSAGE);
             return true;
@@ -401,6 +477,7 @@ public final class SimpleProbe implements ClientModInitializer {
         });
         awayFromPanel();
         shot("flat-empty.png");
+        sweep("empty");
         // 没有容器时 B+左键物品栏：拒绝，物品留在原格，那一格描红边，状态行写原因。
         quickClick("B+click ingots with nothing to store into",
                 client -> SimpleAccess.slotPoint(page(client), INGOT_SLOT));
@@ -411,19 +488,95 @@ public final class SimpleProbe implements ClientModInitializer {
             return true;
         });
         shot("flat-reject-slot.png");
-        close();
-        step("finish", client -> {
-            try {
-                Files.writeString(client.gameDirectory.toPath().resolve("simple-ok.txt"),
-                        "success=true\n" + String.join("\n", passed) + "\n");
-            } catch (IOException failure) {
-                throw new UncheckedIOException(failure);
+        if (styled) {
+            for (Style style : STYLES) {
+                apply(style);
+                quickClick("B+click ingots again in " + style.slug(),
+                        client -> SimpleAccess.slotPoint(page(client), INGOT_SLOT));
+                step("store rejected again in " + style.slug(), client -> {
+                    require(client.player.getInventory().getItem(INGOT_SLOT).is(Items.IRON_INGOT),
+                            "放不下时铁锭应当留在原格");
+                    require(NOTHING_FITS.equals(SimpleAccess.status(page(client))),
+                            "状态行应当写着「" + NOTHING_FITS + "」，实际：" + SimpleAccess.status(page(client)));
+                    return true;
+                });
+                styledShot("reject-slot", style);
             }
-            System.out.println("SIMPLE_PROBE_OK " + passed.size() + " steps");
-            client.disconnectFromWorld(ClientLevel.DEFAULT_QUIT_MESSAGE);
-            client.stop();
+            apply(STYLES.getFirst());
+        }
+        close();
+    }
+
+    // ---------------------------------------------------------------- 界面风格
+
+    /** 页面开着不动，六套风格挨个换，每套一张图；换完回到缺省那一套。没开风格这一项时什么都不做。 */
+    private void sweep(String scene) {
+        if (!styled) {
+            return;
+        }
+        for (Style style : STYLES) {
+            apply(style);
+            styledShot(scene, style);
+        }
+        apply(STYLES.getFirst());
+    }
+
+    /** 换界面版本和主题，走的是外观菜单和 /kiui version 调的那两个入口；页面不关。 */
+    private void apply(Style style) {
+        step("style " + style.slug(), client -> {
+            var screen = client.gui.screen();
+            var runtime = InventoryUiClient.runtime();
+            runtime.uiVersion(style.version());
+            runtime.theme(style.theme());
+            require(client.gui.screen() == screen, "换界面风格不该把开着的页面换掉或关掉");
+            settle();
             return true;
         });
+    }
+
+    private void styledShot(String scene, Style style) {
+        String name = "styled-" + scene + "-" + style.slug() + ".png";
+        shot(name);
+        step("panel drawn in " + style.slug() + " on " + name, client -> {
+            requireStyled(client, name, style);
+            return true;
+        });
+    }
+
+    /**
+     * 从刚出的截图里取栏底的一个像素，核对它是现在这套主题的面板色。面板半透明时后面的画面透上来，
+     * 每个通道只可能落在「面板色乘不透明度」到「再加上透过来的最大值」之间。原版灰底落不进任何一套的范围。
+     */
+    private static void requireStyled(Minecraft client, String name, Style style) {
+        var runtime = InventoryUiClient.runtime();
+        require(runtime.uiVersion() == style.version() && runtime.theme().equals(style.theme()),
+                "界面风格应当是 " + style.slug() + "，实际是 " + runtime.uiVersion() + " " + runtime.theme());
+        require(SimpleAccess.shown(page(client)), "换了界面风格以后右侧应当还是随身容器栏");
+        BufferedImage image;
+        try {
+            image = ImageIO.read(client.gameDirectory.toPath().resolve("screenshots").resolve(name).toFile());
+        } catch (IOException failure) {
+            // 截图是异步写盘的，可能还没写完；外层会过一会儿再来。
+            throw new IllegalStateException("截图还读不出来：" + name, failure);
+        }
+        require(image != null, "截图还读不出来：" + name);
+        int[] frame = SimpleAccess.frame(page(client));
+        int scale = client.getWindow().getGuiScale();
+        int x = (frame[0] + STYLE_SAMPLE_INSET) * scale + scale / 2;
+        int y = (frame[1] + STYLE_SAMPLE_INSET) * scale + scale / 2;
+        require(x < image.getWidth() && y < image.getHeight(), "取样点不在截图里：" + x + "," + y);
+        int seen = image.getRGB(x, y);
+        int panel = runtime.color(
+                style.version() == UiVersion.MODERN ? ThemeTokens.EXPANDED_PANEL_TOP : ThemeTokens.PANEL);
+        int alpha = panel >>> 24;
+        for (int shift = 16; shift >= 0; shift -= 8) {
+            int channel = seen >> shift & CHANNEL_MAX;
+            int low = (panel >> shift & CHANNEL_MAX) * alpha / CHANNEL_MAX;
+            int high = low + CHANNEL_MAX - alpha;
+            require(channel >= low - STYLE_TOLERANCE && channel <= high + STYLE_TOLERANCE,
+                    name + " 的栏底不是 " + style.slug() + " 的面板色：截图里是 #"
+                            + Integer.toHexString(seen & 0xFFFFFF) + "，面板色是 #" + Integer.toHexString(panel));
+        }
     }
 
     /** 在栏里找一件看得见、点得到的普通物品（不是内层容器），记下来给下一步点。 */
@@ -468,6 +621,28 @@ public final class SimpleProbe implements ClientModInitializer {
     }
 
     private void world(String name) {
+        if (!integrated) {
+            // 专用服务端：世界由服务端按 server.properties 的 level-name 建好（构建脚本写成 simple-full），这里只管连。
+            step("connect to dedicated server", client -> {
+                if (!(client.gui.screen() instanceof TitleScreen) || client.gui.overlay() != null) {
+                    return false;
+                }
+                String address = System.getProperty("vanilla.smoke.address", "127.0.0.1:25584");
+                ConnectScreen.startConnecting(new TitleScreen(), client, ServerAddress.parseString(address),
+                        new ServerData("Vanilla smoke", address, ServerData.Type.OTHER), false /* quickPlay */,
+                        null /* transferState */);
+                return true;
+            });
+            step("joined dedicated server", client -> {
+                if (client.player == null || client.gui.screen() != null || VanillaClient.instance() == null
+                        || !volume().ready() || volume().state().getRevision() < 1) {
+                    return false;
+                }
+                require(!client.isLocalServer(), "这一项要连专用服务端，现在却是单机内置服务端");
+                return true;
+            });
+            return;
+        }
         step("create world " + name, client -> {
             if (!(client.gui.screen() instanceof TitleScreen) || client.gui.overlay() != null) {
                 return false;
@@ -481,8 +656,14 @@ public final class SimpleProbe implements ClientModInitializer {
                     new TitleScreen());
             return true;
         });
-        step("world ready " + name, client -> client.player != null && client.gui.screen() == null
-                && VanillaClient.instance() != null && volume().ready() && volume().state().getRevision() >= 1);
+        step("world ready " + name, client -> {
+            if (client.player == null || client.gui.screen() != null || VanillaClient.instance() == null
+                    || !volume().ready() || volume().state().getRevision() < 1) {
+                return false;
+            }
+            require(client.isLocalServer(), "这一项要跑单机内置服务端，现在却连着别的服务端");
+            return true;
+        });
     }
 
     private void openByKey() {

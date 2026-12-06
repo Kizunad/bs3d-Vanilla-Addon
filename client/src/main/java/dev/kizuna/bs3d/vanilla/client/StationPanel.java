@@ -314,7 +314,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     }
 
     private void drawRejectedSlot(GuiGraphicsExtractor context) {
-        // 来源是原版格子：在那一格外沿描一圈红边，和栏里的内景同一个节拍左右抖。
+        // 来源是原版格子：在那一格外沿描一圈两像素粗的错误色边，和栏里的内景同一个节拍左右抖。
         if (rejectedSlot < 0 || !simple.rejecting()) {
             return;
         }
@@ -325,7 +325,9 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         }
         int x = host.stationLeft() + slot.x - 1 + simple.shakeOffset();
         int y = host.stationTop() + slot.y - 1;
-        context.outline(x, y, SLOT_FRAME_PIXELS, SLOT_FRAME_PIXELS, SimpleTheme.color(SimpleTheme.REJECT));
+        int tint = InventoryUiClient.runtime().color(ThemeTokens.INPUT_ERROR);
+        context.outline(x, y, SLOT_FRAME_PIXELS, SLOT_FRAME_PIXELS, tint);
+        context.outline(x - 1, y - 1, SLOT_FRAME_PIXELS + 2, SLOT_FRAME_PIXELS + 2, tint);
     }
 
     private boolean openScene() {

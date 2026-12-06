@@ -8,6 +8,9 @@ import dev.kizuna.backpack3d.client.VolumeModule;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Container;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Item;
 import dev.kizuna.backpack3d.world.GroundBagBlockEntity;
+import dev.kizuna.inventoryui.client.InventoryUiClient;
+import dev.kizuna.inventoryui.client.PanelFrame;
+import dev.kizuna.inventoryui.theme.ThemeTokens;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -29,6 +32,9 @@ import net.minecraft.world.item.ItemStack;
  * 简化视图里原版页面右侧的随身容器栏：身上每件容器一块，每块是一小块固定镜头的三维内景，物品照真实位置摆。
  * 这里不能转镜头、不能选格子；物品靠快捷操作自动存取，要自己摆去完整视图。
  * 只读 BS3D 的权威快照来画，不保存任何库存；位置由 {@link SimpleLayout} 算。
+ *
+ * <p>画法是界面框架的那一套：外框交给 {@link PanelFrame}，颜色全部读框架的主题令牌，这里没有颜色字面量。
+ * 玩家换主题或换界面版本，下一帧就跟着变。
  */
 final class SimplePanel {
     // 以下尺寸都是 GUI 逻辑像素，相对栏的左上角。
@@ -49,6 +55,12 @@ final class SimplePanel {
     private static final int STATUS_PIXELS = 10;
     private static final int BOTTOM_PAD_PIXELS = 4;
     private static final int STRIP_WIDTH_PIXELS = 2;
+    /** 负重条上档位刻度比条高出多少。 */
+    private static final int TICK_OVERHANG_PIXELS = 1;
+    /** 放不下时那一圈边：粗两像素、断成一段一段，不只靠颜色和占用轮廓区分。 */
+    private static final int REJECT_EDGE_PIXELS = 2;
+    private static final int REJECT_DASH_PIXELS = 4;
+    private static final int REJECT_GAP_PIXELS = 2;
     private static final int TITLE_TEXT_X = 5;
     private static final int TITLE_TEXT_Y = 2;
     private static final int TITLE_GAP_PIXELS = 4;
@@ -407,17 +419,11 @@ final class SimplePanel {
     }
 
     private void drawFrame(GuiGraphicsExtractor context) {
-        // 原版窗口的画法：暗外框，内侧左上一道亮边、右下一道暗边。
-        context.fill(frame.x(), frame.y(), frame.right(), frame.bottom(), color(SimpleTheme.PANEL));
-        context.fill(frame.x() + 1, frame.y() + 1, frame.right() - 1, frame.y() + 2, color(SimpleTheme.EDGE_LIGHT));
-        context.fill(frame.x() + 1, frame.y() + 1, frame.x() + 2, frame.bottom() - 1, color(SimpleTheme.EDGE_LIGHT));
-        context.fill(frame.x() + 1, frame.bottom() - 2, frame.right() - 1, frame.bottom() - 1,
-                color(SimpleTheme.STRIP));
-        context.fill(frame.right() - 2, frame.y() + 1, frame.right() - 1, frame.bottom() - 1,
-                color(SimpleTheme.STRIP));
-        context.outline(frame.x(), frame.y(), frame.width(), frame.height(), color(SimpleTheme.EDGE_DARK));
+        // 外框和界面框架的窗口是同一段画法：阴影、底、边都按现在的界面版本和主题来。
+        PanelFrame.draw(context, InventoryUiClient.runtime(), frame.x(), frame.y(), frame.width(), frame.height());
         int rule = frame.y() + RULE_Y + headerExtra;
-        context.fill(frame.x() + SIDE_PIXELS, rule, frame.right() - SIDE_PIXELS, rule + 1, color(SimpleTheme.RULE));
+        context.fill(frame.x() + SIDE_PIXELS, rule, frame.right() - SIDE_PIXELS, rule + 1,
+                color(ThemeTokens.HEADER_RULE));
     }
 
     private void drawLoad(GuiGraphicsExtractor context, Font font) {
@@ -430,13 +436,13 @@ final class SimplePanel {
         int x = frame.x() + SIDE_PIXELS;
         int y = frame.y() + TOP_TEXT_Y;
         String total = totalText(load);
-        context.text(font, total, x, y, color(SimpleTheme.TEXT), false /* shadow */);
+        context.text(font, total, x, y, color(ThemeTokens.TEXT), false /* shadow */);
         if (headerExtra > 0) {
             y += LOAD_LINE_PIXELS;
         } else {
             x += font.width(total) + LOAD_GAP_PIXELS;
         }
-        context.text(font, SimpleText.EFFECTIVE_LABEL, x, y, color(SimpleTheme.TEXT), false /* shadow */);
+        context.text(font, SimpleText.EFFECTIVE_LABEL, x, y, color(ThemeTokens.TEXT), false /* shadow */);
         x += font.width(SimpleText.EFFECTIVE_LABEL);
         context.text(font, SimpleText.kilograms(load.effectiveGrams()), x, y, loadTextColor(load),
                 false /* shadow */);
@@ -446,17 +452,18 @@ final class SimplePanel {
     private static int loadTextColor(ContainerDetails.Load load) {
         // 没有档位或落在正常档时数字用普通文字色，偏重和超重跟负重条同色。
         return switch (load.level()) {
-            case NORMAL -> color(SimpleTheme.TEXT);
-            case HEAVY -> color(SimpleTheme.LOAD_HEAVY);
-            case OVERLOADED -> color(SimpleTheme.LOAD_OVERLOADED);
+            case NORMAL -> color(ThemeTokens.TEXT);
+            case HEAVY -> color(ThemeTokens.WARNING);
+            case OVERLOADED -> color(ThemeTokens.INPUT_ERROR);
         };
     }
 
     private static int loadBarColor(ContainerDetails.Level level) {
+        // 正常用主题的进度色，偏重用警示色，超重用错误色。
         return switch (level) {
-            case NORMAL -> color(SimpleTheme.LOAD_NORMAL);
-            case HEAVY -> color(SimpleTheme.LOAD_HEAVY);
-            case OVERLOADED -> color(SimpleTheme.LOAD_OVERLOADED);
+            case NORMAL -> color(ThemeTokens.PROGRESS_FILL);
+            case HEAVY -> color(ThemeTokens.WARNING);
+            case OVERLOADED -> color(ThemeTokens.INPUT_ERROR);
         };
     }
 
@@ -475,7 +482,7 @@ final class SimplePanel {
         if (width <= 0) {
             return;
         }
-        context.fill(left, top, left + width, top + BAR_HEIGHT_PIXELS, color(SimpleTheme.LOAD_TRACK));
+        context.fill(left, top, left + width, top + BAR_HEIGHT_PIXELS, color(ThemeTokens.PROGRESS_TRACK));
         // 最后一档的起点画在条的最右端：到了那里条就满了。
         long shown = Math.min(load.effectiveGrams(), full);
         int filled = (int) (shown * width / full);
@@ -485,7 +492,9 @@ final class SimplePanel {
                 continue;
             }
             int line = left + (int) (tier.fromGrams() * width / full);
-            context.fill(line, top, line + 1, top + BAR_HEIGHT_PIXELS, color(SimpleTheme.EDGE_DARK));
+            // 刻度比条上下各高出一像素：条填过去以后还看得见档位在哪。
+            context.fill(line, top - TICK_OVERHANG_PIXELS, line + 1, top + BAR_HEIGHT_PIXELS + TICK_OVERHANG_PIXELS,
+                    color(ThemeTokens.MUTED_TEXT));
         }
     }
 
@@ -511,9 +520,9 @@ final class SimplePanel {
 
     private static ViewGlyphs.Colors buttonColors(boolean lit) {
         return new ViewGlyphs.Colors(
-                color(lit ? SimpleTheme.EDGE_LIGHT : SimpleTheme.PANEL),
-                color(SimpleTheme.EDGE_DARK),
-                color(SimpleTheme.TEXT));
+                color(lit ? ThemeTokens.CONTROL_HOVER : ThemeTokens.CONTROL),
+                color(ThemeTokens.INVENTORY_BORDER),
+                color(ThemeTokens.TEXT));
     }
 
     private void drawTile(GuiGraphicsExtractor context, Font font, Rect view, SimpleLayout.Tile tile, Block block,
@@ -532,19 +541,49 @@ final class SimplePanel {
         boolean rejecting = rejecting() && shaken.equals(id);
         int shift = rejecting ? shake() : 0;
         int wellTop = top + SimpleLayout.TITLE_PIXELS;
-        int wellBottom = top + tile.height();
-        // 内景的底是一块凹下去的深色，和原版格子同一种凹陷画法：上、左暗边，下、右亮边。
-        context.fill(left, wellTop, left + tile.width(), wellBottom, color(SimpleTheme.WELL));
-        context.fill(left, wellTop, left + tile.width() - 1, wellTop + 1, color(SimpleTheme.EDGE_DARK));
-        context.fill(left, wellTop, left + 1, wellBottom - 1, color(SimpleTheme.EDGE_DARK));
-        context.fill(left + 1, wellBottom - 1, left + tile.width(), wellBottom, color(SimpleTheme.EDGE_LIGHT));
-        context.fill(left + tile.width() - 1, wellTop + 1, left + tile.width(), wellBottom, color(SimpleTheme.EDGE_LIGHT));
+        // 内景的底和框架里的模型预览同一个底色；边是一圈细线，鼠标在这一块上时换成悬停边。
+        context.fill(left, wellTop, left + tile.width(), top + tile.height(), color(ThemeTokens.PREVIEW_BACKGROUND));
         String lit = hovered.target() == Target.ITEM && hovered.container().equals(id) ? hovered.item() : "";
         interior.drawFixed(context, volume, block.container(),
                 new Rect(left + shift, wellTop, tile.width(), tile.viewHeight()), NOWHERE, NOWHERE, lit,
                 tile.cellPixels());
         if (rejecting) {
-            context.outline(left + shift, wellTop, tile.width(), tile.viewHeight(), color(SimpleTheme.REJECT));
+            drawRejectEdge(context, left + shift, wellTop, tile.width(), tile.viewHeight());
+        } else {
+            boolean over = hovered.container().equals(id);
+            context.outline(left, wellTop, tile.width(), tile.height() - SimpleLayout.TITLE_PIXELS,
+                    color(over ? ThemeTokens.INVENTORY_HOVER_BORDER : ThemeTokens.INVENTORY_BORDER));
+        }
+    }
+
+    /**
+     * 放不下时来源那一块的边：错误色、粗两像素、四角实心、四条边断成一段一段。强调色偏红的主题里，
+     * 占用轮廓也是红的细实线，靠粗细和断续还分得出来。
+     */
+    private static void drawRejectEdge(GuiGraphicsExtractor context, int x, int y, int width, int height) {
+        int tint = color(ThemeTokens.INPUT_ERROR);
+        int edge = REJECT_EDGE_PIXELS;
+        int corner = REJECT_DASH_PIXELS;
+        int right = x + width;
+        int bottom = y + height;
+        for (int cx : new int[] {x, right - corner}) {
+            context.fill(cx, y, cx + corner, y + edge, tint);
+            context.fill(cx, bottom - edge, cx + corner, bottom, tint);
+        }
+        for (int cy : new int[] {y, bottom - corner}) {
+            context.fill(x, cy, x + edge, cy + corner, tint);
+            context.fill(right - edge, cy, right, cy + corner, tint);
+        }
+        int step = REJECT_DASH_PIXELS + REJECT_GAP_PIXELS;
+        for (int dx = x + corner + REJECT_GAP_PIXELS; dx + REJECT_DASH_PIXELS <= right - corner - REJECT_GAP_PIXELS;
+                dx += step) {
+            context.fill(dx, y, dx + REJECT_DASH_PIXELS, y + edge, tint);
+            context.fill(dx, bottom - edge, dx + REJECT_DASH_PIXELS, bottom, tint);
+        }
+        for (int dy = y + corner + REJECT_GAP_PIXELS; dy + REJECT_DASH_PIXELS <= bottom - corner - REJECT_GAP_PIXELS;
+                dy += step) {
+            context.fill(x, dy, x + edge, dy + REJECT_DASH_PIXELS, tint);
+            context.fill(right - edge, dy, right, dy + REJECT_DASH_PIXELS, tint);
         }
     }
 
@@ -571,28 +610,28 @@ final class SimplePanel {
         String id = tile.container();
         boolean preferred = volume.preferredContainer().equals(id);
         int right = left + tile.width();
-        if (preferred) {
-            context.fill(left, top, right, top + SimpleLayout.TITLE_PIXELS, color(SimpleTheme.TITLE_PREFERRED));
-        } else if (hovered) {
-            context.fill(left, top, right, top + SimpleLayout.TITLE_PIXELS, color(SimpleTheme.HOVER));
+        int bottom = top + SimpleLayout.TITLE_PIXELS;
+        // 标题底是框架窗口标题栏的那两色渐变；主题把它设成透明（琉璃）就只剩字和色条。
+        context.fillGradient(left, top, right, bottom, color(ThemeTokens.HEADER), color(ThemeTokens.HEADER_BOTTOM));
+        if (hovered) {
+            context.fill(left, top, right, bottom, color(ThemeTokens.CONTROL_HOVER));
         }
-        context.fill(left, top, left + STRIP_WIDTH_PIXELS, top + SimpleLayout.TITLE_PIXELS,
-                color(preferred ? SimpleTheme.STRIP_PREFERRED : SimpleTheme.STRIP));
+        // 「优先存入」：左侧色条换成强调色，标题下再压一道强调色的线；不靠底色深浅区分。
+        context.fill(left, top, left + STRIP_WIDTH_PIXELS, bottom,
+                color(preferred ? ThemeTokens.ACCENT : ThemeTokens.BORDER));
         if (preferred) {
-            // 亮色条右边压一道暗线，在浅色标题底上也分得出来。
-            context.fill(left + STRIP_WIDTH_PIXELS, top, left + STRIP_WIDTH_PIXELS + 1,
-                    top + SimpleLayout.TITLE_PIXELS, color(SimpleTheme.EDGE_DARK));
+            context.fill(left + STRIP_WIDTH_PIXELS, bottom - 1, right, bottom, color(ThemeTokens.ACCENT));
         }
         String weight = weightText(id);
         int textLeft = left + TITLE_TEXT_X;
         int room = right - textLeft;
         // 先保重量：名字和重量并排放不下时截短名字；连重量自己都放不下才不写重量。
         if (!weight.isEmpty() && font.width(weight) + TITLE_GAP_PIXELS + font.width("…") <= room) {
-            context.text(font, weight, right - font.width(weight) - 1, top + TITLE_TEXT_Y, color(SimpleTheme.TEXT),
-                    false /* shadow */);
+            context.text(font, weight, right - font.width(weight) - 1, top + TITLE_TEXT_Y,
+                    color(ThemeTokens.MUTED_TEXT), false /* shadow */);
             room -= font.width(weight) + TITLE_GAP_PIXELS;
         }
-        context.text(font, fitted(font, title(block), room), textLeft, top + TITLE_TEXT_Y, color(SimpleTheme.TEXT),
+        context.text(font, fitted(font, title(block), room), textLeft, top + TITLE_TEXT_Y, color(ThemeTokens.TEXT),
                 false /* shadow */);
     }
 
@@ -656,14 +695,14 @@ final class SimplePanel {
         int thumb = Math.max(SCROLLBAR_MIN_PIXELS, shown * shown / content);
         int travel = shown - thumb;
         int offset = travel * scroll / (content - shown);
-        context.fill(x, top, x + SCROLLBAR_WIDTH_PIXELS, top + shown, color(SimpleTheme.RULE));
+        context.fill(x, top, x + SCROLLBAR_WIDTH_PIXELS, top + shown, color(ThemeTokens.PROGRESS_TRACK));
         context.fill(x, top + offset, x + SCROLLBAR_WIDTH_PIXELS, top + offset + thumb,
-                color(SimpleTheme.EDGE_DARK));
+                color(ThemeTokens.MUTED_TEXT));
     }
 
     private static void drawEmpty(GuiGraphicsExtractor context, Rect view) {
         // 身上一件容器都没有：只画一个小人，腰间一圈轮廓一亮一灭，示意容器挂在这里；不写说明文字。
-        int figure = color(SimpleTheme.RULE);
+        int figure = color(ThemeTokens.BORDER);
         int centerX = view.x() + view.width() / 2;
         int top = view.y() + Math.max(0, (view.height() - 44) / 2);
         context.fill(centerX - 4, top, centerX + 4, top + 8, figure);
@@ -673,7 +712,7 @@ final class SimplePanel {
         context.fill(centerX - 6, top + 27, centerX - 1, top + 44, figure);
         context.fill(centerX + 1, top + 27, centerX + 6, top + 44, figure);
         boolean lit = System.currentTimeMillis() / BLINK_MILLIS % 2 == 0;
-        int outline = color(lit ? SimpleTheme.EDGE_LIGHT : SimpleTheme.EDGE_DARK);
+        int outline = color(lit ? ThemeTokens.ACCENT : ThemeTokens.MUTED_TEXT);
         context.outline(centerX - 8, top + 20, 16, 8, outline);
         context.outline(centerX + 6, top + 22, 7, 9, outline);
     }
@@ -685,7 +724,7 @@ final class SimplePanel {
         try {
             var text = Component.literal(SimpleText.help(volume.openKeyName()));
             for (FormattedCharSequence line : font.split(text, width)) {
-                context.text(font, line, view.x() + SIDE_PIXELS, y, color(SimpleTheme.TEXT), false /* shadow */);
+                context.text(font, line, view.x() + SIDE_PIXELS, y, color(ThemeTokens.TEXT), false /* shadow */);
                 y += font.lineHeight + HELP_LINE_GAP_PIXELS;
             }
         } finally {
@@ -707,7 +746,7 @@ final class SimplePanel {
             return;
         }
         Rect row = statusRow();
-        int tint = color(SimpleTheme.REJECT) & RGB_MASK | alpha << ALPHA_SHIFT;
+        int tint = color(ThemeTokens.INPUT_ERROR) & RGB_MASK | alpha << ALPHA_SHIFT;
         context.text(font, fitted(font, status, row.width()), row.x(), row.y(), tint, false /* shadow */);
     }
 
@@ -778,6 +817,6 @@ final class SimplePanel {
     }
 
     private static int color(String token) {
-        return SimpleTheme.color(token);
+        return InventoryUiClient.runtime().color(token);
     }
 }

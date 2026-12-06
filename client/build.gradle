@@ -26,6 +26,10 @@ loom.runs {
         if (rootProject.hasProperty('smokeProbe')) {
             property 'vanilla.smoke.probe', rootProject.property('smokeProbe')
         }
+        // -PsmokeStyles：简化视图验收多跑一遍六套界面风格，每套出图并核对栏底颜色。
+        if (rootProject.hasProperty('smokeStyles')) {
+            property 'vanilla.smoke.styles', 'true'
+        }
         if (rootProject.hasProperty('smokePages')) {
             property 'vanilla.smoke.pages', rootProject.property('smokePages')
         }
@@ -34,6 +38,60 @@ loom.runs {
         }
         property 'vanilla.smoke.address', "127.0.0.1:${rootProject.findProperty('smokePort') ?: '25584'}"
         programArgs '--username', 'VanillaSmoke', '--width', '1280', '--height', '720'
+    }
+}
+
+if (rootProject.hasProperty('smokeBoth')) {
+    // 专用服务端和客户端在同一次 Gradle 调用里并行跑：客户端等服务端日志出现 Done 再起；
+    // 客户端结束后（不管过没过）按服务端自己写下的 PID 把它收掉，不留进程。
+    def serverDirectory = rootProject.file("build/smoke/${rootProject.findProperty('smokeRun') ?: 'manual'}/server")
+    def serverLog = new File(serverDirectory, 'logs/latest.log')
+    def serverPid = new File(serverDirectory, 'server.pid')
+    def serverProcess = {
+        // 只认本次运行目录里的 PID 文件；文件不在或进程已经退出时为空。
+        if (!serverPid.isFile()) {
+            return Optional.empty()
+        }
+        ProcessHandle.of(serverPid.text.trim() as long).filter { it.isAlive() }
+    }
+    def stopSmokeServer = tasks.register('stopSmokeServer') {
+        doLast {
+            def handle = serverProcess()
+            if (handle.isEmpty()) {
+                return
+            }
+            def server = handle.get()
+            try {
+                // 正常路径：客户端断开后服务端自己保存退出，给它一分钟。
+                server.onExit().get(60, java.util.concurrent.TimeUnit.SECONDS)
+                return
+            } catch (java.util.concurrent.TimeoutException ignored) {
+                logger.lifecycle("专用服务端（PID ${server.pid()}）没有自己退出，按 PID 停掉")
+            }
+            server.destroy()
+            try {
+                server.onExit().get(30, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (java.util.concurrent.TimeoutException ignored) {
+                server.destroyForcibly()
+            }
+        }
+    }
+    afterEvaluate {
+        tasks.named('runSmoke') {
+            finalizedBy stopSmokeServer
+            doFirst {
+                long deadline = System.currentTimeMillis() + 15 * 60 * 1000
+                while (!(serverLog.isFile() && serverLog.getText('UTF-8').contains('Done ('))) {
+                    if (serverPid.isFile() && serverProcess().isEmpty()) {
+                        throw new GradleException("专用服务端没起来就退出了：${serverLog}")
+                    }
+                    if (System.currentTimeMillis() > deadline) {
+                        throw new GradleException("等了 15 分钟专用服务端还没就绪：${serverLog}")
+                    }
+                    Thread.sleep(1000)
+                }
+            }
+        }
     }
 }
 

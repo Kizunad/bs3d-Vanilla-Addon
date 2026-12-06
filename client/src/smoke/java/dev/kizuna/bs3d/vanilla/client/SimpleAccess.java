@@ -53,6 +53,13 @@ public final class SimpleAccess {
         return panel.simple().fullViewPoint(panel.place());
     }
 
+    /** 栏现在占的地方（GUI 坐标）：左、上、宽、高。 */
+    public static int[] frame(AbstractContainerScreen<?> screen) {
+        var panel = panel(screen);
+        var frame = panel.simple().frame(panel.place());
+        return new int[] {frame.x(), frame.y(), frame.width(), frame.height()};
+    }
+
     /** 状态行上现在写着的原因；没有为空串。 */
     public static String status(AbstractContainerScreen<?> screen) {
         return panel(screen).simple().status();

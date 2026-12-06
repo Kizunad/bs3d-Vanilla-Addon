@@ -30,3 +30,38 @@ loom.runs {
         programArg 'nogui'
     }
 }
+if (rootProject.hasProperty('smokeBoth')) {
+    // 和 :client:runSmoke 在同一次 Gradle 调用里并行跑（见根 build.gradle）。服务端自己写运行目录里的 eula 和 server.properties，
+    // 不依赖 scripts/smoke.py；客户端的冒烟源码编完才起，免得服务端空等客户端编译。
+    afterEvaluate {
+        tasks.named('runSmoke') {
+            mustRunAfter ':client:smokeClasses'
+            // 和客户端挤在同一个构建槽里，堆封在 1.5G：夹具世界只有一块平台。写在任务上，盖过 kz 给运行任务统一设的上限。
+            maxHeapSize = '1500m'
+            def runDirectory = rootProject.file("build/smoke/${rootProject.findProperty('smokeRun') ?: 'manual'}/server")
+            def port = rootProject.findProperty('smokePort')
+            // 世界名以 simple- 开头时夹具给玩家穿上简化视图验收的那套容器（见 VanillaFixture）。
+            def level = rootProject.findProperty('smokeProbe') == 'simple' ? 'simple-full' : 'world'
+            doFirst {
+                if (new File(runDirectory, 'world').exists() || new File(runDirectory, level).exists()) {
+                    throw new GradleException("运行目录已有世界，请用 -PsmokeRun 指定新名称：${runDirectory}")
+                }
+                runDirectory.mkdirs()
+                new File(runDirectory, 'eula.txt').text = 'eula=true\n'
+                new File(runDirectory, 'server.properties').text = """server-ip=127.0.0.1
+server-port=${port}
+online-mode=false
+level-name=${level}
+view-distance=2
+simulation-distance=2
+max-players=1
+spawn-protection=0
+level-type=minecraft:flat
+generate-structures=false
+difficulty=peaceful
+generator-settings={"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains","structures":{}}
+"""
+            }
+        }
+    }
+}
