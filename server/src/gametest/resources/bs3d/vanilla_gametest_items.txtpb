@@ -1,0 +1,9 @@
+version: 1
+items { id: "bs3d_vanilla_gametest:splint" hidden_from_creative: true wearable {
+  title: "测试夹板" model: "bs3d_vanilla_gametest:splint"
+  slots { layer: "bs3d_vanilla_gametest:splint" bone: "l_forearm" }
+} }
+items { id: "bs3d_vanilla_gametest:wrap" hidden_from_creative: true wearable {
+  title: "测试缠布" model: "bs3d_vanilla_gametest:wrap"
+  slots { layer: "bs3d_vanilla_gametest:wrap" bone: "r_forearm" }
+} }

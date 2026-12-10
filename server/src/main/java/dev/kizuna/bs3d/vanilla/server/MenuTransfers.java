@@ -51,12 +51,20 @@ final class MenuTransfers {
         var transaction = InventoryAccess.cursorTransaction(player);
         ItemStack moved = ItemStack.EMPTY;
         try {
-            take(player, transfer, action.getInventoryRevision(), transaction);
-            moved = handler.getCarried().copy();
+            if (takesOff(transfer)) {
+                // 「脱掉」列表和整组取回同一条路：主人附属接管的穿戴物（夹板、绷带）取下后给的是它定的东西，可能什么也没有。
+                moved = transaction.takeOff(
+                        CursorTransfer.Request.take(action.getInventoryRevision(), transfer.getItem()));
+            } else {
+                take(player, transfer, action.getInventoryRevision(), transaction);
+                moved = handler.getCarried().copy();
+            }
             if (moved.isEmpty()) {
                 throw new IllegalArgumentException("来源没有物品");
             }
-            put(player, transfer, transaction);
+            if (!handler.getCarried().isEmpty()) {
+                put(player, transfer, transaction);
+            }
             if (!handler.getCarried().isEmpty()) {
                 throw new IllegalArgumentException("目标槽位放不下整栈物品");
             }
@@ -73,6 +81,12 @@ final class MenuTransfers {
             handler.sendAllDataToRemote();
             player.inventoryMenu.broadcastChanges();
         }
+    }
+
+    private static boolean takesOff(DragTransfer transfer) {
+        return transfer.getSourceCase() == DragTransfer.SourceCase.ITEM
+                && transfer.getTargetCase() == DragTransfer.TargetCase.PLAYER_INVENTORY
+                && transfer.getPlayerInventory();
     }
 
     private static Slot resultSource(ServerPlayer player, DragTransfer transfer) {
