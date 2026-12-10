@@ -24,6 +24,7 @@ import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.PlayerSlot;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.OpenSceneRequest;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.TakeCount;
 import dev.kizuna.bs3d.vanilla.client.mixin.RecipeBookScreenAccess;
+import dev.kizuna.inventoryui.client.BackpackWindows;
 import dev.kizuna.inventoryui.client.InventoryUiClient;
 import dev.kizuna.inventoryui.client.status.StatusLayout.Area;
 import dev.kizuna.inventoryui.theme.ThemeTokens;
@@ -60,6 +61,8 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private static final int VIEW_SWITCH_GAP_PIXELS = 6;
     /** 原版格子连边框的边长。 */
     private static final int SLOT_FRAME_PIXELS = 18;
+    /** Inventory UI 图标列里「外观」那一格的身份，见 BackpackWindows.entryBounds。 */
+    private static final String RAIL_APPEARANCE = "kiui:appearance";
     private final AbstractContainerScreen<?> screen;
     private final StationHost host;
     private final VanillaClient addon;
@@ -297,7 +300,15 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         drawInfo(context, layout);
         player.drawDropTarget(context, Minecraft.getInstance().font, mx, my);
         drawFeedback(context, layout, mx, my);
-        player.drawEquipmentMenu(context, new Rect(0, 0, screen.width, screen.height), mx, my);
+        player.drawEquipmentMenu(context, equipmentMenuArea(), mx, my);
+    }
+
+    private Rect equipmentMenuArea() {
+        // 「外观」格每次都在图标列里，用它找整列现在的位置；旧版界面没有图标列。
+        return BackpackWindows.entryBounds(screen, RAIL_APPEARANCE)
+                .map(cell -> StationLayout.equipmentMenuArea(screen.width, screen.height,
+                        cell.x(), cell.x() + cell.width()))
+                .orElseGet(() -> StationLayout.equipmentMenuArea(screen.width, screen.height, 0, 0));
     }
 
     private void observeRejection() {

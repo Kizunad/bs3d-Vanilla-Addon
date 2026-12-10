@@ -19,6 +19,12 @@ public record StationLayout(Rect player, Rect interior, Rect simple, boolean vis
     /** 随身容器栏最少要这么大：一列内景加顶行和状态行。小于它就不出栏，右侧照旧是手动内景。 */
     public static final int SIMPLE_MIN_WIDTH_PIXELS = 96;
     public static final int SIMPLE_MIN_HEIGHT_PIXELS = 96;
+    /** 「脱掉」列表从这里起算，加上它自己的边距，正好在屏幕左下的界面切换按钮右边。 */
+    private static final int MENU_LEFT_PIXELS = 20;
+    /** 「脱掉」列表连同左边距最宽占这么多；这个范围里有图标列就得让开。 */
+    private static final int MENU_REACH_PIXELS = 218;
+    /** 图标列的底板比格子每边宽出这么多，再留一点空。 */
+    private static final int RAIL_CLEARANCE_PIXELS = 4;
     private static final int MIN_SCENE_WIDTH_PIXELS = 96;
     private static final int MIN_SCENE_HEIGHT_PIXELS = 160;
 
@@ -54,6 +60,21 @@ public record StationLayout(Rect player, Rect interior, Rect simple, boolean vis
         int fitted = Math.min(height, area.height());
         int y = Math.max(area.y(), Math.min(top, area.bottom() - fitted));
         return new Rect(area.x(), y, Math.max(0, width), Math.max(0, fitted));
+    }
+
+    /**
+     * 「脱掉」列表可以用的区域。图标列画在列表上面，玩家还能把它拖到别处：和列表的横向范围重叠时，列表从它右边开始。
+     *
+     * @param railLeft 图标列格子的左边，没有图标列时和 railRight 都传 0
+     */
+    public static Rect equipmentMenuArea(int width, int height, int railLeft, int railRight) {
+        int left = MENU_LEFT_PIXELS;
+        boolean covered = railRight > left && railLeft - RAIL_CLEARANCE_PIXELS < left + MENU_REACH_PIXELS;
+        if (covered) {
+            // 列表自己还有一道边距，所以从图标列右边往回让出这一段。
+            left = Math.max(left, railRight + RAIL_CLEARANCE_PIXELS - MARGIN_PIXELS);
+        }
+        return new Rect(left, 0, Math.max(1, width - left), height);
     }
 
     /** 这一页放得下随身容器栏。 */
