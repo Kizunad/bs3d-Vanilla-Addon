@@ -13,7 +13,7 @@ final class SimpleText {
     /** 数量条上的两个按钮（用户 12-06 原话里的叫法）。 */
     static final String TAKE = "取出";
     static final String CANCEL = "取消";
-    /** 块标题前小三角的提示。事实稿，待 Gemini。 */
+    /** 块标题前小三角的提示。 */
     static final String EXPAND_HINT = "展开或收起内层容器";
     private static final int GRAM_DECIMALS = 3;
     private static final int SHOWN_DECIMALS = 2;
@@ -42,9 +42,9 @@ final class SimpleText {
                 + "左键拿起内景物品，持物点击容器自动存入\n"
                 + "鼠标停在容器内景上滚动滚轮，逐件高亮里面的物品\n"
                 + "有高亮时点右键选数量，点「取出」或按回车取回物品栏\n"
-                + "对内层容器点右键，或点块标题前的三角，展开或收起内景\n"
+                + "对内层容器点右键，或点标题前的三角，展开或收起内景\n"
                 + "左键点容器块标题可设置或取消「优先存入」\n"
-                + "鼠标停在块标题上滚动滚轮，上下滚动面板内容\n"
+                + "鼠标停在标题上滚动滚轮，上下滚动整个面板\n"
                 + openKey + "+C 或右上角按钮换到完整视图，转动镜头、自己摆放\n"
                 + "按下并松开 " + openKey + " 关闭界面";
     }
