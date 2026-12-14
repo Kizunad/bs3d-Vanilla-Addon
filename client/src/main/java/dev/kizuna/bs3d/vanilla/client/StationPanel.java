@@ -49,6 +49,8 @@ import net.minecraft.world.item.ItemStack;
 public final class StationPanel implements WornPreview.EquipmentActions {
     private static final int GAP_PIXELS = 4;
     private static final int BUTTON_PIXELS = 16;
+    /** 原版格子里物品图标的边长。 */
+    private static final int SLOT_ICON_PIXELS = 16;
     private static final int DRAG_THRESHOLD_SQUARED_PIXELS = 9;
     private static final int TOOLTIP_OFFSET_PIXELS = 8;
     private static final float PLAYER_BASELINE_RATIO = 0.84f;
@@ -305,10 +307,19 @@ public final class StationPanel implements WornPreview.EquipmentActions {
 
     private Rect equipmentMenuArea() {
         // 「外观」格每次都在图标列里，用它找整列现在的位置；旧版界面没有图标列。
-        return BackpackWindows.entryBounds(screen, RAIL_APPEARANCE)
+        Rect area = BackpackWindows.entryBounds(screen, RAIL_APPEARANCE)
                 .map(cell -> StationLayout.equipmentMenuArea(screen.width, screen.height,
                         cell.x(), cell.x() + cell.width()))
                 .orElseGet(() -> StationLayout.equipmentMenuArea(screen.width, screen.height, 0, 0));
+        // 列表画在原版格子之前，盖到格子上会被格子压住，所以往上让开快捷栏和背包格。
+        var slots = new java.util.ArrayList<Rect>();
+        for (var slot : screen.getMenu().slots) {
+            if (slot.isActive() && PlayerInventoryView.visible(screen, slot)) {
+                slots.add(new Rect(host.stationLeft() + slot.x, host.stationTop() + slot.y, SLOT_ICON_PIXELS,
+                        SLOT_ICON_PIXELS));
+            }
+        }
+        return StationLayout.equipmentMenuAbove(area, slots);
     }
 
     private void observeRejection() {

@@ -25,6 +25,10 @@ public record StationLayout(Rect player, Rect interior, Rect simple, boolean vis
     private static final int MENU_REACH_PIXELS = 218;
     /** 图标列的底板比格子每边宽出这么多，再留一点空。 */
     private static final int RAIL_CLEARANCE_PIXELS = 4;
+    /** 原版物品格外框比格子里的物品图标往上多出这么多（7 像素边框加 1 像素格线）。 */
+    private static final int SLOT_FRAME_PIXELS = 8;
+    /** 往上让过原版格子以后，列表至少要剩这么高（边距、标题、一行、底行）；再矮就不让，免得列表没法用。 */
+    private static final int MIN_MENU_HEIGHT_PIXELS = 76;
     private static final int MIN_SCENE_WIDTH_PIXELS = 96;
     private static final int MIN_SCENE_HEIGHT_PIXELS = 160;
 
@@ -80,5 +84,25 @@ public record StationLayout(Rect player, Rect interior, Rect simple, boolean vis
     /** 这一页放得下随身容器栏。 */
     public boolean simpleAvailable() {
         return visible && simple.width() >= SIMPLE_MIN_WIDTH_PIXELS && simple.height() >= SIMPLE_MIN_HEIGHT_PIXELS;
+    }
+
+    /**
+     * 「脱掉」列表不压原版物品格：横向和列表重叠、又在列表下面的格子，从它外框上沿往下不给列表用。
+     *
+     * @param area {@link #equipmentMenuArea} 给出的区域
+     * @param slots 页面上看得见的格子，屏幕坐标、物品图标那 16×16
+     */
+    public static Rect equipmentMenuAbove(Rect area, java.util.List<Rect> slots) {
+        int reach = area.x() + MENU_REACH_PIXELS;
+        int bottom = area.bottom();
+        for (Rect slot : slots) {
+            int top = slot.y() - SLOT_FRAME_PIXELS;
+            boolean beside = slot.right() + SLOT_FRAME_PIXELS <= area.x() || slot.x() - SLOT_FRAME_PIXELS >= reach;
+            if (beside || top - area.y() < MIN_MENU_HEIGHT_PIXELS) {
+                continue;
+            }
+            bottom = Math.min(bottom, top);
+        }
+        return new Rect(area.x(), area.y(), area.width(), bottom - area.y());
     }
 }

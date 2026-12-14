@@ -2,6 +2,7 @@ package dev.kizuna.bs3d.vanilla.client;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.kizuna.backpack3d.client.InteriorRenderer.Rect;
 import org.junit.jupiter.api.Test;
 
 class StationLayoutTest {
@@ -39,5 +40,27 @@ class StationLayoutTest {
         assertTrue(moved.visible());
         assertTrue(moved.player().right() < 309);
         assertEquals(493, moved.interior().x());
+    }
+
+    @Test
+    void equipmentMenuStopsAboveTheInventoryUnderIt() {
+        // 1280×720、比例 3：列表从 20 起，背包格第一行物品图标在 (130, 185)。
+        var area = new Rect(20, 0, 406, 240);
+        var slots = java.util.List.of(new Rect(130, 185, 16, 16), new Rect(130, 207, 16, 16), new Rect(340, 30, 16, 16));
+        assertEquals(new Rect(20, 0, 406, 177), StationLayout.equipmentMenuAbove(area, slots));
+    }
+
+    @Test
+    void equipmentMenuIgnoresSlotsBesideIt() {
+        var area = new Rect(20, 0, 834, 480);
+        var slots = java.util.List.of(new Rect(400, 300, 16, 16));
+        assertEquals(area, StationLayout.equipmentMenuAbove(area, slots));
+    }
+
+    @Test
+    void equipmentMenuKeepsAUsableHeightWhenSlotsAreTooHigh() {
+        var area = new Rect(20, 0, 406, 240);
+        var slots = java.util.List.of(new Rect(60, 40, 16, 16));
+        assertEquals(area, StationLayout.equipmentMenuAbove(area, slots));
     }
 }
