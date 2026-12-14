@@ -40,6 +40,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.inventory.Slot;
@@ -58,7 +59,6 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private static final float PLAYER_WIDTH_RATIO = 0.45f;
     private static final float NANOS_PER_SECOND = 1_000_000_000f;
     private static final int INFO_RADIUS_PIXELS = 7;
-    private static final String LOCAL_CURSOR_DETAIL = "请先把光标上的物品放进槽位";
     /** 手动内景时「返回简化视图」按钮和右上角说明按钮之间的空。 */
     private static final int VIEW_SWITCH_GAP_PIXELS = 6;
     /** 原版格子连边框的边长。 */
@@ -533,12 +533,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         // bs3d 自己的操作一律是按住打开背包键（默认 B）再按别的（用户 12-02）。
         String b = volume.openKeyName();
         return Minecraft.getInstance().font.split(
-                Component.literal(
-                        "原版格子上的操作全照原版。\n"
-                                + b + "+左键：原版格子、手里、身上的物品收进随身容器；内景物品取回背包。\n"
-                                + b + "+R / " + b + "+T：转待放物品，加 Shift 反向。\n"
-                                + "拖物品到人物、容器模型或内景格子放入；拖空白处转场景，滚轮缩放。\n"
-                                + "右键人物：脱装备。ESC 关闭。"),
+                Component.translatable("bs3d_vanilla.station.help", b),
                 width);
     }
 
@@ -1021,7 +1016,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             if (request.hasCursor() && request.hasWorn()) {
                 CreativeEquipment.wear(screen, request);
             } else {
-                addon.reject(LOCAL_CURSOR_DETAIL);
+                addon.reject(I18n.get("bs3d_vanilla.station.cursor_first"));
             }
             resetCapture();
             return;
@@ -1123,7 +1118,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         }
         // 创造页的光标只在客户端，服务器看不到：先照原版点回原格，再以那一格为来源提交。
         if (source == null || host.stationMenuSlot(source) == null) {
-            addon.reject(LOCAL_CURSOR_DETAIL);
+            addon.reject(I18n.get("bs3d_vanilla.station.cursor_first"));
             return;
         }
         host.stationClick(source);

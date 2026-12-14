@@ -71,6 +71,10 @@ import org.lwjgl.glfw.GLFW;
  */
 public final class SimpleProbe implements ClientModInitializer {
     private static final String MODE = "simple";
+    /** 语言验收：同一套夹具，中文、英文各画一遍随身容器栏，英文下画出来的字不许有汉字（容器标题除外，见 planLanguages）。 */
+    private static final String LANG_MODE = "simple-lang";
+    private static final java.util.regex.Pattern HAN =
+            java.util.regex.Pattern.compile("[\\p{IsHan}\\u3000-\\u303f\\uff00-\\uffef]+");
     private static final String FULL_WORLD = VanillaFixture.SIMPLE_WORLD_PREFIX + "full";
     /** 这么久没有一步做完就算卡住。建世界在慢机器上要两分多钟。 */
     private static final long STALL_MILLIS = 300_000;
@@ -174,12 +178,16 @@ public final class SimpleProbe implements ClientModInitializer {
     private int ops;
     /** 内层容器在背篓的内景里有没有露出来、点得到。 */
     private boolean innerVisible;
+    /** 这一趟跑语言验收（-Dvanilla.smoke.probe=simple-lang），不跑常规那一长串。 */
+    private boolean languages;
 
     @Override
     public void onInitializeClient() {
-        if (!MODE.equals(System.getProperty(InputProbe.PROPERTY))) {
+        String probe = System.getProperty(InputProbe.PROPERTY);
+        if (!MODE.equals(probe) && !LANG_MODE.equals(probe)) {
             return;
         }
+        languages = LANG_MODE.equals(probe);
         ContainerDetails.register(Identifier.fromNamespaceAndPath("bs3d_vanilla_smoke", "weights"), weights);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         LevelRenderEvents.END_MAIN.register(context -> frames++);
@@ -200,7 +208,11 @@ public final class SimpleProbe implements ClientModInitializer {
             if (client.gui.screen() instanceof TitleScreen && client.gui.overlay() == null) {
                 planned = true;
                 input = new XInput();
-                plan();
+                if (languages) {
+                    planLanguages();
+                } else {
+                    plan();
+                }
             }
             return;
         }
@@ -630,6 +642,126 @@ public final class SimpleProbe implements ClientModInitializer {
 
     private static int colourBin(int rgb) {
         return ((rgb >> 20) & 0xF) << 8 | ((rgb >> 12) & 0xF) << 4 | ((rgb >> 4) & 0xF);
+    }
+
+    // ---------------------------------------------------------------- 语言
+
+    /**
+     * 先中文后英文，各画一遍：栏的两列、展开的内层容器、实重/负重、说明卡、块标题的悬停提示，各截一张图。
+     * 英文那一遍把这几帧画出来的字全记下（DrawnText），不许有汉字；只放过容器标题里的字——标题是服务端从物品清单抄来的中文，
+     * 改它要动协议，记在 0.1.2（HARDCODED-ZH-1214.md）。中文那一遍的图拿去和改之前的主线逐像素比，证明中文画面没变。
+     */
+    private void planLanguages() {
+        world(FULL_WORLD);
+        step("wide gui", client -> {
+            client.options.guiScale().set(WIDE_GUI_SCALE);
+            client.resizeGui();
+            return true;
+        });
+        for (String code : List.of("zh_cn", "en_us")) {
+            language(code);
+            openByKey();
+            if (code.equals("zh_cn")) {
+                point("pointer on inner container", client -> SimpleAccess.itemPoint(page(client), child()));
+                act("right click expands inner container", () -> input.click(XInput.RIGHT));
+            }
+            step(code + ": weights", client -> {
+                weights.container(worn(Mount.WAIST_RIGHT_FRONT), 900);
+                weights.container(worn(Mount.TORSO_FRONT), 1_100);
+                weights.container(worn(Mount.TORSO_BACK), 5_200);
+                weights.container(child(), 600);
+                weights.show(7_450, 12_300, FixtureWeights.TIERS);
+                settle();
+                return true;
+            });
+            awayFromPanel();
+            recorded(code, "lang-" + code + "-column.png");
+            step(code + ": help card", client -> {
+                SimpleAccess.toggleHelp(page(client));
+                settle();
+                return true;
+            });
+            recorded(code, "lang-" + code + "-help.png");
+            step(code + ": help card off", client -> {
+                SimpleAccess.toggleHelp(page(client));
+                settle();
+                return true;
+            });
+            point(code + ": pointer on back block title",
+                    client -> SimpleAccess.titlePoint(page(client), worn(Mount.TORSO_BACK)));
+            recorded(code, "lang-" + code + "-title-hover.png");
+            close();
+        }
+        step("finish", client -> {
+            try {
+                Files.writeString(client.gameDirectory.toPath().resolve("simple-ok.txt"),
+                        "success=true\n" + String.join("\n", passed) + "\n");
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+            System.out.println("SIMPLE_PROBE_OK " + passed.size() + " steps languages");
+            client.disconnectFromWorld(ClientLevel.DEFAULT_QUIT_MESSAGE);
+            client.stop();
+            return true;
+        });
+    }
+
+    /** 换界面语言并等资源重载完；和玩家在语言设置里点选走同一条路。 */
+    private void language(String code) {
+        java.util.concurrent.CompletableFuture<?>[] reload = new java.util.concurrent.CompletableFuture<?>[1];
+        step("language " + code, client -> {
+            client.options.languageCode = code;
+            client.getLanguageManager().setSelected(code);
+            reload[0] = client.reloadResourcePacks();
+            return true;
+        });
+        step("language " + code + " loaded", client -> {
+            if (!reload[0].isDone() || client.gui.overlay() != null) {
+                return false;
+            }
+            require(client.getLanguageManager().getSelected().equals(code), "语言没换成 " + code);
+            settle();
+            return true;
+        });
+    }
+
+    /** 截一张图，同时把这几帧画出来的字记下；英文下核对没有汉字，中文下核对确实画了汉字（证明记录有效）。 */
+    private void recorded(String code, String name) {
+        step("record text " + name, client -> {
+            DrawnText.start();
+            frameGate = frames + SETTLE_FRAMES;
+            return true;
+        });
+        shot(name);
+        step("check text " + name, client -> {
+            List<String> texts = DrawnText.stop();
+            require(!texts.isEmpty(), name + "：一段字都没记到");
+            try {
+                Files.writeString(client.gameDirectory.toPath().resolve("screenshots").resolve(name + ".txt"),
+                        String.join("\n", texts) + "\n");
+            } catch (IOException failure) {
+                throw new UncheckedIOException(failure);
+            }
+            if (code.equals("zh_cn")) {
+                require(texts.stream().anyMatch(text -> HAN.matcher(text).find()), name + "：中文下却没画出汉字，记录没接上");
+                return true;
+            }
+            var titles = volume().state().getContainersList().stream()
+                    .map(dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Container::getTitle).toList();
+            List<String> bad = new ArrayList<>();
+            for (String text : texts) {
+                var runs = HAN.matcher(text);
+                while (runs.find()) {
+                    String run = runs.group();
+                    if (titles.stream().noneMatch(title -> title.contains(run))) {
+                        bad.add(text);
+                        break;
+                    }
+                }
+            }
+            require(bad.isEmpty(), name + "：英文下画出了汉字：" + bad);
+            return true;
+        });
     }
 
     /** 身上没有容器的世界：空状态，和没处可放时的拒绝。 */

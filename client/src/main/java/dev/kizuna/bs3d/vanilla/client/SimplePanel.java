@@ -341,11 +341,11 @@ final class SimplePanel {
     }
 
     private static String totalText(ContainerDetails.Load load) {
-        return SimpleText.TOTAL_LABEL + SimpleText.kilograms(load.totalGrams());
+        return SimpleText.totalLabel() + SimpleText.kilograms(load.totalGrams());
     }
 
     private static String effectiveText(ContainerDetails.Load load) {
-        return SimpleText.EFFECTIVE_LABEL + SimpleText.kilograms(load.effectiveGrams());
+        return SimpleText.effectiveLabel() + SimpleText.kilograms(load.effectiveGrams());
     }
 
     /** 顶行以下、状态行以上：块在这里面滚动。 */
@@ -678,7 +678,7 @@ final class SimplePanel {
         } else if (tooltips && hovered.target() == Target.TITLE) {
             drawTitleTooltip(context, font, hovered.container(), mouseX, mouseY);
         } else if (tooltips && hovered.target() == Target.EXPAND) {
-            context.setTooltipForNextFrame(font, Component.literal(SimpleText.EXPAND_HINT), mouseX, mouseY);
+            context.setTooltipForNextFrame(font, Component.literal(SimpleText.expandHint()), mouseX, mouseY);
         } else if (tooltips && !help && (hovered.target() == Target.VIEW || pickedIn(hovered.container()))) {
             drawList(context, font, hovered.container(), mouseX, mouseY);
         }
@@ -767,8 +767,8 @@ final class SimplePanel {
                 color(quantity.fixed() ? ThemeTokens.MUTED_TEXT : ThemeTokens.TEXT), false /* shadow */);
         context.text(font, "/" + quantity.max(), box.right() + 2, box.y() + 2, color(ThemeTokens.MUTED_TEXT),
                 false /* shadow */);
-        drawTakeButton(context, font, takeConfirm(bounds), SimpleText.TAKE, quantity.valid(), mouseX, mouseY);
-        drawTakeButton(context, font, takeCancel(bounds), SimpleText.CANCEL, true /* enabled */, mouseX, mouseY);
+        drawTakeButton(context, font, takeConfirm(bounds), SimpleText.take(), quantity.valid(), mouseX, mouseY);
+        drawTakeButton(context, font, takeCancel(bounds), SimpleText.cancel(), true /* enabled */, mouseX, mouseY);
     }
 
     /** 数量条正在取的那件物品的名字；数量条没开时是空串。 */
@@ -811,8 +811,8 @@ final class SimplePanel {
         } else {
             x += font.width(total) + LOAD_GAP_PIXELS;
         }
-        context.text(font, SimpleText.EFFECTIVE_LABEL, x, y, color(ThemeTokens.TEXT), false /* shadow */);
-        x += font.width(SimpleText.EFFECTIVE_LABEL);
+        context.text(font, SimpleText.effectiveLabel(), x, y, color(ThemeTokens.TEXT), false /* shadow */);
+        x += font.width(SimpleText.effectiveLabel());
         context.text(font, SimpleText.kilograms(load.effectiveGrams()), x, y, loadTextColor(load),
                 false /* shadow */);
         drawLoadBar(context, load);
@@ -883,7 +883,7 @@ final class SimplePanel {
         if (overFull) {
             context.setTooltipForNextFrame(font, Component.literal(ViewGlyphs.Glyph.FULL.hint()), mouseX, mouseY);
         } else if (overInfo) {
-            context.setTooltipForNextFrame(font, Component.literal(SimpleText.HELP_HINT), mouseX, mouseY);
+            context.setTooltipForNextFrame(font, Component.literal(SimpleText.helpHint()), mouseX, mouseY);
         }
     }
 
@@ -1167,7 +1167,7 @@ final class SimplePanel {
         boolean preferred = volume.preferredContainer().equals(container);
         List<Component> lines = List.of(
                 Component.literal(title(block)),
-                Component.literal(preferred ? SimpleText.PREFERRED_ON_HINT : SimpleText.PREFERRED_OFF_HINT));
+                Component.literal(preferred ? SimpleText.preferredOnHint() : SimpleText.preferredOffHint()));
         context.setTooltipForNextFrame(font, lines, Optional.empty(), mouseX, mouseY);
     }
 

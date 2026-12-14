@@ -1,0 +1,17 @@
+{
+  "bs3d_vanilla.simple.help_hint": "展开或收起说明",
+  "bs3d_vanilla.simple.total_label": "实重 ",
+  "bs3d_vanilla.simple.effective_label": "负重 ",
+  "bs3d_vanilla.simple.preferred_on": "优先存入，再点取消",
+  "bs3d_vanilla.simple.preferred_off": "点击设为优先存入",
+  "bs3d_vanilla.simple.take": "取出",
+  "bs3d_vanilla.simple.cancel": "取消",
+  "bs3d_vanilla.simple.expand_hint": "展开或收起内层容器",
+  "bs3d_vanilla.simple.ground_title": "%s（距离 %s 方块）",
+  "bs3d_vanilla.simple.help": "按住 %1$s 左键点物品栏物品，整叠收进随身容器\n面板内按住 %1$s 左键物品可取回物品栏\n左键拿起内景物品，持物点击容器自动存入\n鼠标停在容器内景上滚动滚轮，逐件高亮里面的物品\n有高亮时点右键选数量，点「取出」或按回车取回物品栏\n对内层容器点右键，或点标题前的三角，展开或收起内景\n左键点容器块标题可设置或取消「优先存入」\n鼠标停在标题上滚动滚轮，上下滚动整个面板\n%1$s+C 或右上角按钮换到完整视图，转动镜头、自己摆放\n按下并松开 %1$s 关闭界面",
+  "bs3d_vanilla.station.help": "原版格子上的操作全照原版。\n%1$s+左键：原版格子、手里、身上的物品收进随身容器；内景物品取回背包。\n%1$s+R / %1$s+T：转待放物品，加 Shift 反向。\n拖物品到人物、容器模型或内景格子放入；拖空白处转场景，滚轮缩放。\n右键人物：脱装备。ESC 关闭。",
+  "bs3d_vanilla.station.cursor_first": "请先把光标上的物品放进槽位",
+  "bs3d_vanilla.status.not_enabled": "服务器未启用原版交互附属：%s",
+  "bs3d_vanilla.status.not_submitted": "操作未提交：%s",
+  "bs3d_vanilla.creative.inventory_full": "背包已满，无法取得这件装备"
+}

@@ -24,6 +24,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.resources.language.I18n;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -207,7 +208,7 @@ public final class VanillaClient implements ClientModule {
                 .thenAccept(
                         result -> {
                             if (current == generation && !result.accepted()) {
-                                error = "服务器未启用原版交互附属：" + result.code();
+                                error = I18n.get("bs3d_vanilla.status.not_enabled", result.code());
                             }
                         });
     }
@@ -265,7 +266,7 @@ public final class VanillaClient implements ClientModule {
                                     && !result.accepted()
                                     && pending.equals(request.getOperation())) {
                                 pending = "";
-                                error = "操作未提交：" + result.code();
+                                error = I18n.get("bs3d_vanilla.status.not_submitted", result.code());
                                 rejected(pendingMenuSlot, pendingItem, error);
                                 clearPendingPreview();
                             }

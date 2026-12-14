@@ -2,19 +2,47 @@ package dev.kizuna.bs3d.vanilla.client;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import net.minecraft.client.resources.language.I18n;
 
 /** 简化视图里随身容器栏上的文字，集中在一处；数字只做排版，不参与任何计算。 */
 final class SimpleText {
-    static final String HELP_HINT = "展开或收起说明";
-    static final String TOTAL_LABEL = "实重 ";
-    static final String EFFECTIVE_LABEL = "负重 ";
-    static final String PREFERRED_ON_HINT = "优先存入，再点取消";
-    static final String PREFERRED_OFF_HINT = "点击设为优先存入";
+    /** 语言键前缀；中文沿用原来的字，见 assets/bs3d_vanilla_addon/lang/zh_cn.json。 */
+    private static final String KEY = "bs3d_vanilla.simple.";
+
+    static String helpHint() {
+        return I18n.get(KEY + "help_hint");
+    }
+
+    static String totalLabel() {
+        return I18n.get(KEY + "total_label");
+    }
+
+    static String effectiveLabel() {
+        return I18n.get(KEY + "effective_label");
+    }
+
+    static String preferredOnHint() {
+        return I18n.get(KEY + "preferred_on");
+    }
+
+    static String preferredOffHint() {
+        return I18n.get(KEY + "preferred_off");
+    }
+
     /** 数量条上的两个按钮（用户 12-06 原话里的叫法）。 */
-    static final String TAKE = "取出";
-    static final String CANCEL = "取消";
+    static String take() {
+        return I18n.get(KEY + "take");
+    }
+
+    static String cancel() {
+        return I18n.get(KEY + "cancel");
+    }
+
     /** 块标题前小三角的提示。 */
-    static final String EXPAND_HINT = "展开或收起内层容器";
+    static String expandHint() {
+        return I18n.get(KEY + "expand_hint");
+    }
+
     private static final int GRAM_DECIMALS = 3;
     private static final int SHOWN_DECIMALS = 2;
 
@@ -27,7 +55,7 @@ final class SimpleText {
 
     /** 地面背包块的标题：带离玩家几个方块。「格」在栏里专指容器的格子，距离不用这个字。 */
     static String groundTitle(String title, int blocks) {
-        return title + "（距离 " + blocks + " 方块）";
+        return I18n.get(KEY + "ground_title", title, blocks);
     }
 
     /** 悬停清单的一行：物品名，多于一个时后面带数量。 */
@@ -37,16 +65,7 @@ final class SimpleText {
 
     /** 说明卡，一行一条操作；openKey 是打开背包键现在绑的键名。 */
     static String help(String openKey) {
-        return "按住 " + openKey + " 左键点物品栏物品，整叠收进随身容器\n"
-                + "面板内按住 " + openKey + " 左键物品可取回物品栏\n"
-                + "左键拿起内景物品，持物点击容器自动存入\n"
-                + "鼠标停在容器内景上滚动滚轮，逐件高亮里面的物品\n"
-                + "有高亮时点右键选数量，点「取出」或按回车取回物品栏\n"
-                + "对内层容器点右键，或点标题前的三角，展开或收起内景\n"
-                + "左键点容器块标题可设置或取消「优先存入」\n"
-                + "鼠标停在标题上滚动滚轮，上下滚动整个面板\n"
-                + openKey + "+C 或右上角按钮换到完整视图，转动镜头、自己摆放\n"
-                + "按下并松开 " + openKey + " 关闭界面";
+        return I18n.get(KEY + "help", openKey);
     }
 
     /** 克数写成千克，留到 10 克，去掉末尾的零；十进制换算，不经过浮点。 */

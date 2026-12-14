@@ -173,4 +173,9 @@ public final class SimpleAccess {
         }
         return null;
     }
+
+    /** 语言验收用：开或收说明卡，和点右上角那个按钮一样。这是本类唯一改状态的入口。 */
+    public static void toggleHelp(AbstractContainerScreen<?> screen) {
+        panel(screen).simple().toggleHelp();
+    }
 }

@@ -1,0 +1,17 @@
+{
+  "bs3d_vanilla.simple.help_hint": "Show or hide instructions",
+  "bs3d_vanilla.simple.total_label": "Total ",
+  "bs3d_vanilla.simple.effective_label": "Load ",
+  "bs3d_vanilla.simple.preferred_on": "Preferred for storing; click again to clear",
+  "bs3d_vanilla.simple.preferred_off": "Click to make this preferred for storing",
+  "bs3d_vanilla.simple.take": "Take",
+  "bs3d_vanilla.simple.cancel": "Cancel",
+  "bs3d_vanilla.simple.expand_hint": "Expand or collapse inner container",
+  "bs3d_vanilla.simple.ground_title": "%s (%s blocks away)",
+  "bs3d_vanilla.simple.help": "Hold %1$s and left-click an inventory item to store the whole stack in worn containers\nHold %1$s and left-click an item in the panel to return it to your inventory\nLeft-click to pick up an item inside; click a container while holding it to store it there\nScroll over a container's inside to highlight its items one by one\nWith an item highlighted, right-click to choose an amount, then click Take or press Enter\nRight-click an inner container, or click the triangle before its title, to expand or collapse it\nLeft-click a container's title to set or clear it as preferred for storing\nScroll over the titles to scroll the whole panel\n%1$s+C or the top-right button switches to full view, where you turn the camera and place items yourself\nPress and release %1$s to close",
+  "bs3d_vanilla.station.help": "Vanilla slots work exactly as in vanilla.\n%1$s+left-click: store items from vanilla slots, your hands or your body in worn containers; return items from inside to your inventory.\n%1$s+R / %1$s+T: rotate the item being placed; add Shift to reverse.\nDrag items onto the character, a container model or a cell to put them in; drag empty space to turn the scene, scroll to zoom.\nRight-click the character to take off equipment. ESC closes.",
+  "bs3d_vanilla.station.cursor_first": "Put the item on your cursor into a slot first",
+  "bs3d_vanilla.status.not_enabled": "Server doesn't have the vanilla interaction add-on: %s",
+  "bs3d_vanilla.status.not_submitted": "Action not sent: %s",
+  "bs3d_vanilla.creative.inventory_full": "Inventory is full; can't take this equipment"
+}

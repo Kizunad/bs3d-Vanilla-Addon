@@ -6,6 +6,7 @@ import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.MenuSlot;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
+import net.minecraft.client.resources.language.I18n;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
@@ -24,7 +25,7 @@ final class CreativeEquipment {
         }
         Slot slot = availableSlot(cursor);
         if (slot == null) {
-            addon.reject("背包已满，无法取得这件装备");
+            addon.reject(I18n.get("bs3d_vanilla.creative.inventory_full"));
             return;
         }
         var source = MenuSlot.newBuilder()
