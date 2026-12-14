@@ -55,6 +55,8 @@ subprojects {
     }
     sourceSets.create('smoke') {
         java.srcDir rootProject.file('smoke/src/main/java')
+        // 两端共用的冒烟夹具资源（夹具挂件的清单、模型、组图标）：单机和专用服务端登记的物品要一致。
+        resources.srcDir rootProject.file('smoke/src/main/resources')
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
     }

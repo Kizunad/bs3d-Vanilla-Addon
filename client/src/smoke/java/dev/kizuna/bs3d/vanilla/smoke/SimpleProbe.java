@@ -36,13 +36,17 @@ import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractFurnaceScreen;
+import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -108,6 +112,15 @@ public final class SimpleProbe implements ClientModInitializer {
     /** 截图里的颜色和主题令牌允许差这么多（每个通道）：栏底是上下渐变，取样点不在最顶上。 */
     private static final int STYLE_TOLERANCE = 8;
     private static final int CHANNEL_MAX = 0xFF;
+    private static final int KEY_E = 0x65;
+    private static final int ACCESSORY_COUNT = 3;
+    /** 人物预览那块挂上挂件后至少要多出这么多「新颜色」像素（见 changedPixels）。12-14 实测：没修 1633/2095、2480（生存），修了 4863/5788、6483/3796；取两边中间。 */
+    private static final int MIN_ACCESSORY_PIXELS = 3000;
+    private static final int SEEN_PIXELS = 3;
+    private static final String ACCESSORY_CREATIVE_BEFORE = "accessory-creative-before.png";
+    private static final String ACCESSORY_SURVIVAL_BEFORE = "accessory-survival-before.png";
+    private static final String ACCESSORY_CREATIVE = "accessory-epage-creative.png";
+    private static final String ACCESSORY_SURVIVAL = "accessory-epage-survival.png";
 
     /** 一套界面风格：哪一版界面、哪个主题。slug 进截图文件名。 */
     private record Style(String slug, UiVersion version, String theme) {}
@@ -466,6 +479,7 @@ public final class SimpleProbe implements ClientModInitializer {
             return true;
         });
         if (integrated) {
+            accessoryPages();
             bareWorld();
         }
         step("finish", client -> {
@@ -482,6 +496,140 @@ public final class SimpleProbe implements ClientModInitializer {
             client.stop();
             return true;
         });
+    }
+
+    /**
+     * 挂件：创造和生存的 E 页各截一张挂之前的，挂上三件夹具挂件后再各截一张。人物预览那块要多出挂件的像素
+     * （E 页左侧人物是 BS3D 的预览画中画，挂件曾经只在世界里画）。
+     */
+    private void accessoryPages() {
+        // 手里的泥土块随手臂摆动换明暗，会被算成新颜色：截图前把主手清空（后面换新世界，不用还原）。
+        step("empty main hand for preview shots", client -> {
+            client.getConnection().sendCommand("item replace entity @s weapon.mainhand with air");
+            return true;
+        });
+        step("main hand is empty", client -> client.player.getMainHandItem().isEmpty());
+        creativePage();
+        awayFromPanel();
+        shot(ACCESSORY_CREATIVE_BEFORE);
+        close();
+        gameMode("survival", false);
+        openByKey();
+        awayFromPanel();
+        shot(ACCESSORY_SURVIVAL_BEFORE);
+        step("wear fixture accessories", client -> {
+            client.getConnection().sendCommand("vanilla-fixture accessories");
+            return true;
+        });
+        step("snapshot lists three accessories", client -> {
+            require(volume().state().getAccessoriesCount() == ACCESSORY_COUNT,
+                    "快照里应当有三件挂件，实际 " + volume().state().getAccessoriesCount());
+            wait = SETTLE_TICKS;
+            return true;
+        });
+        awayFromPanel();
+        shot(ACCESSORY_SURVIVAL);
+        previewChanged(ACCESSORY_SURVIVAL_BEFORE, ACCESSORY_SURVIVAL);
+        close();
+        creativePage();
+        awayFromPanel();
+        shot(ACCESSORY_CREATIVE);
+        previewChanged(ACCESSORY_CREATIVE_BEFORE, ACCESSORY_CREATIVE);
+        close();
+        gameMode("survival", false);
+    }
+
+    private void gameMode(String mode, boolean creative) {
+        step("game mode " + mode, client -> {
+            client.getConnection().sendCommand("gamemode " + mode);
+            return true;
+        });
+        step("game mode is " + mode, client -> client.player.isCreative() == creative);
+    }
+
+    /** 创造模式按 E：开在「物品栏」页签上，左侧是人物。创造页没有简化视图，右侧是完整面板。 */
+    private void creativePage() {
+        gameMode("creative", true);
+        step("pointer to window centre for E", client -> {
+            away(client);
+            return true;
+        });
+        act("tap inventory key in world", () -> input.tap(KEY_E));
+        step("creative inventory tab with the panel", client -> {
+            if (!(client.gui.screen() instanceof CreativeModeInventoryScreen screen)) {
+                return false;
+            }
+            if (!screen.isInventoryOpen()) {
+                selectInventoryTab(screen);
+                return false;
+            }
+            return ready(screen) && SimpleAccess.enabled(screen);
+        });
+    }
+
+    private static void selectInventoryTab(CreativeModeInventoryScreen screen) {
+        // 创造页打开在上次的页签上：换到「物品栏」页签（原版私有方法，夹具里反射调用）。
+        try {
+            var tab = BuiltInRegistries.CREATIVE_MODE_TAB.getValueOrThrow(CreativeModeTabs.INVENTORY);
+            var method = CreativeModeInventoryScreen.class.getDeclaredMethod("selectTab", CreativeModeTab.class);
+            method.setAccessible(true);
+            method.invoke(screen, tab);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException(failure);
+        }
+    }
+
+    /** 两张截图里人物预览那块变了多少像素：挂件画出来了就远多于门槛。 */
+    private void previewChanged(String before, String after) {
+        step("preview shows accessories " + after, client -> {
+            int[] area = SimpleAccess.playerArea(page(client));
+            int scale = client.getWindow().getGuiScale();
+            var shots = client.gameDirectory.toPath().resolve("screenshots");
+            int changed = changedPixels(read(shots.resolve(before)), read(shots.resolve(after)),
+                    area[0] * scale, area[1] * scale, area[2] * scale, area[3] * scale);
+            System.out.println("SIMPLE_PROBE preview pixels " + after + " " + changed);
+            if (changed < MIN_ACCESSORY_PIXELS) {
+                // 不重试：截图已经定了，再看也一样。
+                throw new IllegalArgumentException(after + "：人物预览挂上挂件前后只变了 " + changed + " 个像素，预览没有画挂件");
+            }
+            return true;
+        });
+    }
+
+    private static BufferedImage read(Path file) {
+        try {
+            return ImageIO.read(file.toFile());
+        } catch (IOException failure) {
+            throw new UncheckedIOException(failure);
+        }
+    }
+
+    /**
+     * 「新颜色」像素：after 里那块中，颜色（每通道 16 级一档）在 before 同一块里不到三个像素的那些。
+     * 人物待机时手臂会轻轻摆，逐像素比会把摆动算进去；数新颜色只认画面里多出来的东西（挂件）。
+     */
+    private static int changedPixels(BufferedImage a, BufferedImage b, int x0, int y0, int width, int height) {
+        int right = Math.min(Math.min(a.getWidth(), b.getWidth()), x0 + width);
+        int bottom = Math.min(Math.min(a.getHeight(), b.getHeight()), y0 + height);
+        var seen = new java.util.HashMap<Integer, Integer>();
+        for (int y = Math.max(0, y0); y < bottom; y++) {
+            for (int x = Math.max(0, x0); x < right; x++) {
+                seen.merge(colourBin(a.getRGB(x, y)), 1, Integer::sum);
+            }
+        }
+        int changed = 0;
+        for (int y = Math.max(0, y0); y < bottom; y++) {
+            for (int x = Math.max(0, x0); x < right; x++) {
+                if (seen.getOrDefault(colourBin(b.getRGB(x, y)), 0) < SEEN_PIXELS) {
+                    changed++;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private static int colourBin(int rgb) {
+        return ((rgb >> 20) & 0xF) << 8 | ((rgb >> 12) & 0xF) << 4 | ((rgb >> 4) & 0xF);
     }
 
     /** 身上没有容器的世界：空状态，和没处可放时的拒绝。 */

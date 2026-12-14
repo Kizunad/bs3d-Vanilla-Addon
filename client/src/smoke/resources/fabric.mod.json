@@ -15,5 +15,10 @@
   },
   "mixins": [
     "bs3d_vanilla_smoke.mixins.json"
-  ]
+  ],
+  "custom": {
+    "bs3d:item_registries": [
+      "bs3d/smoke_items.txtpb"
+    ]
+  }
 }

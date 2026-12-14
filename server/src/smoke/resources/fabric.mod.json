@@ -7,5 +7,10 @@
     "main": [
       "dev.kizuna.bs3d.vanilla.smoke.VanillaFixture"
     ]
+  },
+  "custom": {
+    "bs3d:item_registries": [
+      "bs3d/smoke_items.txtpb"
+    ]
   }
 }

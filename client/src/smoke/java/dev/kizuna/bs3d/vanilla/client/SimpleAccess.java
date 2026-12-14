@@ -17,6 +17,17 @@ public final class SimpleAccess {
         return ((StationHost) screen).stationPanel();
     }
 
+    /** 页面左侧画人物预览的那块（GUI 坐标）：x、y、宽、高。 */
+    public static int[] playerArea(AbstractContainerScreen<?> screen) {
+        var area = ((StationHost) screen).stationLayout().player();
+        return new int[] {area.x(), area.y(), area.width(), area.height()};
+    }
+
+    /** 这一页的 BS3D 面板接上了（创造页没有简化视图，画的是完整面板）。 */
+    public static boolean enabled(AbstractContainerScreen<?> screen) {
+        return panel(screen).enabled();
+    }
+
     /** 这一页右侧现在画的是不是随身容器栏。 */
     public static boolean shown(AbstractContainerScreen<?> screen) {
         var panel = panel(screen);

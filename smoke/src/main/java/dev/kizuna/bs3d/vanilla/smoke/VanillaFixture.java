@@ -1,14 +1,19 @@
 package dev.kizuna.bs3d.vanilla.smoke;
 
+import dev.kizuna.backpack3d.item.AccessoryItems;
+import dev.kizuna.backpack3d.item.AccessoryLayers;
 import dev.kizuna.backpack3d.item.ContainerItems;
 import dev.kizuna.backpack3d.protocol.StackCodec;
 import dev.kizuna.backpack3d.protocol.Volumes;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Item;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Mount;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Size;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.WornAccessory;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.WornContainer;
 import dev.kizuna.backpack3d.server.PlayerAccount;
 import dev.kizuna.backpack3d.server.GroundInventory;
+import dev.kizuna.backpack3d.server.PlayerStorage;
+import dev.kizuna.backpack3d.service.TransferService;
 
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.ModInitializer;
@@ -17,6 +22,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
@@ -45,6 +51,10 @@ public final class VanillaFixture implements ModInitializer {
     private static final Identifier POUCH = Identifier.fromNamespaceAndPath("bs3d", "herb_pouch");
     private static final Identifier CHEST_BAG = Identifier.fromNamespaceAndPath("bs3d", "pi_nang_xiong_gua");
     private static final Identifier BASKET = Identifier.fromNamespaceAndPath("bs3d", "gu_jia_bei_lou");
+    /** E 页挂件验收的夹具挂件，清单在冒烟资源 bs3d/smoke_items.txtpb。 */
+    private static final Identifier SWORD_CASE = Identifier.fromNamespaceAndPath("bs3d_vanilla_smoke", "sword_case");
+    private static final Identifier TOOL_ROLL = Identifier.fromNamespaceAndPath("bs3d_vanilla_smoke", "tool_roll");
+    private static final Identifier FOOD_POUCH = Identifier.fromNamespaceAndPath("bs3d_vanilla_smoke", "food_pouch");
     /** 世界名以它开头时用简化面板的夹具；SimpleProbe 建的世界都叫这个前缀。 */
     public static final String SIMPLE_WORLD_PREFIX = "simple-";
     /** 身上没有容器的那个世界。 */
@@ -106,6 +116,9 @@ public final class VanillaFixture implements ModInitializer {
                     command.then(
                             Commands.literal("tight")
                                     .executes(context -> tight(context.getSource().getPlayerOrException())));
+                    command.then(
+                            Commands.literal("accessories")
+                                    .executes(context -> accessories(context.getSource().getPlayerOrException())));
                     dispatcher.register(command);
                     dispatcher.register(Commands.literal("vanilla-fixture-ground")
                             .requires(Commands.hasPermission(Commands.LEVEL_GAMEMASTERS))
@@ -259,6 +272,43 @@ public final class VanillaFixture implements ModInitializer {
         }
         player.inventoryMenu.broadcastChanges();
         return 1;
+    }
+
+    /**
+     * 挂上三件夹具挂件：背上剑匣（两把剑）、右腿工具套（镐、斧）、左胯食物囊（面包、苹果）。直接写存档，
+     * 服务端下一刻把新外观和快照推给客户端。E 页验收用：人物预览里要画出挂件，随身容器栏里要列出挂件的格子。
+     */
+    private static int accessories(ServerPlayer player) {
+        var registries = player.registryAccess();
+        var swords = AccessoryItems.create(SWORD_CASE);
+        AccessoryItems.setContents(swords,
+                List.of(new ItemStack(Items.IRON_SWORD), new ItemStack(Items.DIAMOND_SWORD)), registries);
+        var tools = AccessoryItems.create(TOOL_ROLL);
+        AccessoryItems.setContents(tools, List.of(new ItemStack(Items.IRON_PICKAXE), new ItemStack(Items.STONE_AXE),
+                ItemStack.EMPTY, ItemStack.EMPTY, ItemStack.EMPTY), registries);
+        var food = AccessoryItems.create(FOOD_POUCH);
+        AccessoryItems.setContents(food, List.of(new ItemStack(Items.BREAD, LOG_COUNT),
+                new ItemStack(Items.APPLE, INGOT_COUNT), ItemStack.EMPTY), registries);
+        var storage = (PlayerStorage) player;
+        var saved = storage.bs3d$getInventory();
+        storage.bs3d$setInventory(saved.toBuilder()
+                .setFormatVersion(TransferService.SAVE_VERSION)
+                .setRevision(saved.getRevision() + 1)
+                .clearWornAccessories()
+                .addWornAccessories(wornAccessory(swords, AccessoryLayers.BACK_RIGHT, registries))
+                .addWornAccessories(wornAccessory(tools, AccessoryLayers.RIGHT_THIGH, registries))
+                .addWornAccessories(wornAccessory(food, AccessoryLayers.LEFT_HIP, registries))
+                .build());
+        return 1;
+    }
+
+    private static WornAccessory wornAccessory(ItemStack stack, String layer, HolderLookup.Provider registries) {
+        return WornAccessory.newBuilder()
+                .setId(AccessoryItems.identity(stack))
+                .setStackNbt(StackCodec.encode(stack, registries))
+                .setLayer(layer)
+                .setBaseSize(Volumes.UNIT)
+                .build();
     }
 
     private static int tight(ServerPlayer player) {
