@@ -19,6 +19,7 @@ import dev.kizuna.backpack3d.protocol.Volumes;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.DragTransfer;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.MenuSlot;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Container;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.PlayerSlotStack;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.BagDestination;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.PlayerSlot;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.OpenSceneRequest;
@@ -43,6 +44,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 
@@ -674,6 +676,12 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                     addon.action(screen, request -> request.setTakeItem(hit.item()));
                 }
             }
+            case QUICK -> {
+                // 挂件的格：按着打开背包键点，整格取回物品栏（服务端先并堆再找空格）。往里放走物品栏那边的按住点。
+                if (left && !carrying && quickMove() && !simple.quickStack(hit.quickRef()).isEmpty()) {
+                    volume.takeQuick(hit.quickRef());
+                }
+            }
             case VIEW -> {
                 if (left && carrying) {
                     storeInto(hit.container());
@@ -765,10 +773,32 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     }
 
     private void quickStore(Slot pressed) {
-        // 按住打开背包键点原版格子：整格直接收进随身容器，由服务器自动寻位。
+        // 按住打开背包键点原版格子：身上挂件有格收这件就放进挂件（剑进剑匣、药进医药匣）；
+        // 不然整格直接收进随身容器，由服务器自动寻位。
+        // 用户 12-16 定：先进挂件，挂件满了或不收再进随身容器（简化视图和完整面板一样）。
+        if (pressed.container instanceof Inventory && quickStoreAccessory(pressed)) {
+            return;
+        }
         orientation = 0;
         var source = DragTransfer.newBuilder().setSlot(menuSlot(pressed));
         submit(source.setBag(automatic(Volumes.CARRIED)));
+    }
+
+    private boolean quickStoreAccessory(Slot pressed) {
+        var player = Minecraft.getInstance().player;
+        if (player == null || pressed.getItem().isEmpty() || volume.busy()) {
+            return false;
+        }
+        var source = PlayerSlotStack.newBuilder()
+                .setPlayerSlot(pressed.getContainerSlot())
+                .setStackNbt(StackCodec.encode(pressed.getItem(), player.registryAccess()))
+                .build();
+        var target = volume.quickTarget(source);
+        if (target == null) {
+            return false;
+        }
+        volume.storeQuick("", source, target);
+        return true;
     }
 
     /** 在场景里按住打开背包键点物品：在 3D 和身上之间快速移动。Shift 不算（11-17 用户定的，见 BS3D-QUICKMOVE-KEY-TASK）。 */

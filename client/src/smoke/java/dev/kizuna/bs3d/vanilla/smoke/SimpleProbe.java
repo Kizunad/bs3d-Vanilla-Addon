@@ -125,6 +125,8 @@ public final class SimpleProbe implements ClientModInitializer {
     private static final String ACCESSORY_SURVIVAL_BEFORE = "accessory-survival-before.png";
     private static final String ACCESSORY_CREATIVE = "accessory-epage-creative.png";
     private static final String ACCESSORY_SURVIVAL = "accessory-epage-survival.png";
+    private static final String ACCESSORY_ROWS = "accessory-simple-rows.png";
+    private static final String ACCESSORY_TAKEN = "accessory-simple-taken.png";
 
     /** 一套界面风格：哪一版界面、哪个主题。slug 进截图文件名。 */
     private record Style(String slug, UiVersion version, String theme) {}
@@ -542,6 +544,7 @@ public final class SimpleProbe implements ClientModInitializer {
         awayFromPanel();
         shot(ACCESSORY_SURVIVAL);
         previewChanged(ACCESSORY_SURVIVAL_BEFORE, ACCESSORY_SURVIVAL);
+        simpleAccessories();
         close();
         creativePage();
         awayFromPanel();
@@ -549,6 +552,56 @@ public final class SimpleProbe implements ClientModInitializer {
         previewChanged(ACCESSORY_CREATIVE_BEFORE, ACCESSORY_CREATIVE);
         close();
         gameMode("survival", false);
+    }
+
+    /**
+     * 随身容器栏里的挂件：容器块下面一件一行，列出每一格里的东西。按住 B 点工具套第一格的镐，镐回物品栏、那一格空；
+     * 再按住 B 点物品栏里的镐，镐回到工具套第一格（挂件有格收它就先放挂件）。
+     */
+    private void simpleAccessories() {
+        step("column lists the three accessories", client -> {
+            var listed = SimpleAccess.accessories(page(client));
+            var worn = volume().state().getAccessoriesList().stream()
+                    .map(dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Accessory::getId).toList();
+            require(listed.equals(worn), "栏里应当按挂件栏顺序列出三件挂件：" + listed + " / " + worn);
+            SimpleAccess.revealAccessory(page(client), toolRoll());
+            return true;
+        });
+        awayFromPanel();
+        shot(ACCESSORY_ROWS);
+        quickClick("B+click pickaxe in the tool roll",
+                client -> SimpleAccess.quickPoint(page(client), toolRoll(), 0));
+        step("pickaxe back in the inventory, tool roll slot empty", client -> {
+            require(toolRollSlot(client).isEmpty(), "工具套第一格应当空了");
+            require(client.player.getInventory().findSlotMatchingItem(new ItemStack(Items.IRON_PICKAXE)) >= 0,
+                    "物品栏里应当有镐");
+            return true;
+        });
+        shot(ACCESSORY_TAKEN);
+        quickClick("B+click pickaxe in the inventory", client -> SimpleAccess.slotPoint(page(client),
+                client.player.getInventory().findSlotMatchingItem(new ItemStack(Items.IRON_PICKAXE))));
+        step("pickaxe back in the tool roll", client -> {
+            require(toolRollSlot(client).is(Items.IRON_PICKAXE), "镐应当回到工具套第一格");
+            return true;
+        });
+    }
+
+    private static String toolRoll() {
+        return volume().state().getAccessoriesList().stream()
+                .filter(accessory -> accessory.getItemType().equals("bs3d_vanilla_smoke:tool_roll"))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("快照里没有工具套"))
+                .getId();
+    }
+
+    private static ItemStack toolRollSlot(Minecraft client) {
+        var accessory = volume().state().getAccessoriesList().stream()
+                .filter(value -> value.getId().equals(toolRoll()))
+                .findFirst()
+                .orElseThrow();
+        var bytes = accessory.getSlots(0).getStackNbt();
+        return bytes.isEmpty() ? ItemStack.EMPTY
+                : dev.kizuna.backpack3d.protocol.StackCodec.decode(bytes, client.player.registryAccess());
     }
 
     private void gameMode(String mode, boolean creative) {

@@ -17,6 +17,24 @@ public final class SimpleAccess {
         return ((StationHost) screen).stationPanel();
     }
 
+    /** 栏里列出的挂件实例号，从上到下。 */
+    public static List<String> accessories(AbstractContainerScreen<?> screen) {
+        var panel = panel(screen);
+        return panel.simple().accessories(panel.place());
+    }
+
+    /** 把挂件那一行滚进视口（验收要点它的格子）。 */
+    public static void revealAccessory(AbstractContainerScreen<?> screen, String accessory) {
+        var panel = panel(screen);
+        panel.simple().revealAccessory(panel.place(), accessory);
+    }
+
+    /** 挂件某一格的中心（GUI 坐标）；没画出来返回 null。 */
+    public static double[] quickPoint(AbstractContainerScreen<?> screen, String accessory, int index) {
+        var panel = panel(screen);
+        return panel.simple().quickPoint(panel.place(), accessory, index);
+    }
+
     /** 页面左侧画人物预览的那块（GUI 坐标）：x、y、宽、高。 */
     public static int[] playerArea(AbstractContainerScreen<?> screen) {
         var area = ((StationHost) screen).stationLayout().player();

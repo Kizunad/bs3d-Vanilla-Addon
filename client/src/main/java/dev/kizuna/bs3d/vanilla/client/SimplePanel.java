@@ -5,8 +5,12 @@ import dev.kizuna.backpack3d.client.InteriorRenderer;
 import dev.kizuna.backpack3d.client.InteriorRenderer.Rect;
 import dev.kizuna.backpack3d.client.ViewGlyphs;
 import dev.kizuna.backpack3d.client.VolumeModule;
+import dev.kizuna.backpack3d.protocol.StackCodec;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Accessory;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.AccessorySlot;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Container;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Item;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.QuickSlotRef;
 import dev.kizuna.backpack3d.world.GroundBagBlockEntity;
 import dev.kizuna.inventoryui.client.InventoryUiClient;
 import dev.kizuna.inventoryui.client.PanelFrame;
@@ -107,6 +111,11 @@ final class SimplePanel {
     private static final int ALPHA_SHIFT = 24;
     /** 文字的不透明度低于这个值时原版当成全透明处理，淡出到这里就不画了。 */
     private static final int MIN_TEXT_ALPHA = 8;
+    /** 挂件一格多大（物品 16 像素加一圈边），挂件和上面的容器块、挂件和挂件之间空多少。 */
+    private static final int QUICK_SLOT_PIXELS = 18;
+    private static final int QUICK_ITEM_INSET = 1;
+    private static final int QUICK_GAP_PIXELS = 3;
+    private static final int OPAQUE_RGB = 0xFF000000;
 
     private final VolumeModule volume;
     private final Set<String> expanded = new HashSet<>();
@@ -115,6 +124,10 @@ final class SimplePanel {
     private long groundRead;
     private List<Block> blocks = List.of();
     private List<SimpleLayout.Tile> tiles = List.of();
+    /** 容器块下面一件挂件一行：标题加一排快捷格。 */
+    private List<AccessoryRow> accessoryRows = List.of();
+    /** 栏里内容的总高（容器块加挂件行），滚动按它算。 */
+    private int contentPixels;
     private Rect frame = new Rect(0, 0, 0, 0);
     private int scroll;
     private boolean help;
@@ -143,6 +156,11 @@ final class SimplePanel {
 
     /** 一块要画的容器：depth 是嵌套层数。 */
     private record Block(Container container, int depth) {}
+
+    /**
+     * 一件身上挂件的一行：top 相对内容顶，perLine 一行排几格，格多了折行。
+     */
+    private record AccessoryRow(Accessory accessory, int top, int height, int perLine) {}
 
     /**
      * 开着的数量条。
@@ -174,6 +192,8 @@ final class SimplePanel {
         EXPAND,
         TITLE,
         ITEM,
+        /** 挂件的一格：container 是挂件实例号，item 是格序号。 */
+        QUICK,
         /** 某一块的内景里，但没点在物品上。 */
         VIEW,
         BACKGROUND
@@ -188,9 +208,17 @@ final class SimplePanel {
     record Hit(Target target, String container, String item) {
         static final Hit NONE = new Hit(Target.NONE, "", "");
 
-        /** 点在某一块上（标题、内景或内景里的物品）。 */
+        /** 点在某一块容器上（标题、内景或内景里的物品）；挂件的格不算。 */
         boolean onBlock() {
-            return !container.isEmpty();
+            return !container.isEmpty() && target != Target.QUICK;
+        }
+
+        /** 点在挂件的哪一格；不是挂件格返回 null。 */
+        QuickSlotRef quickRef() {
+            if (target != Target.QUICK) {
+                return null;
+            }
+            return QuickSlotRef.newBuilder().setAccessory(container).setSlot(Integer.parseInt(item)).build();
         }
     }
 
@@ -238,10 +266,50 @@ final class SimplePanel {
         interiors.keySet().retainAll(shown);
         syncPick(shown);
         tiles = SimpleLayout.arrange(place.base().width() - SIDE_PIXELS * 2, entries);
-        int content = SimpleLayout.height(tiles);
+        accessoryRows = accessoryRows(place.base().width() - SIDE_PIXELS * 2, SimpleLayout.height(tiles),
+                state.getAccessoriesList());
+        int content = accessoryRows.isEmpty() ? SimpleLayout.height(tiles)
+                : accessoryRows.getLast().top() + accessoryRows.getLast().height();
+        contentPixels = content;
         int chrome = VIEWPORT_TOP + headerExtra + CONTENT_PAD_PIXELS * 2 + STATUS_PIXELS + BOTTOM_PAD_PIXELS;
         frame = SimpleLayout.frame(place.base(), place.bounds(), chrome + content);
         scroll = SimpleLayout.clampScroll(scroll, content, contentHeight());
+    }
+
+    /** 挂件排在容器块下面，按挂件栏的顺序一件一行；格子从左往右排，一行排不下就折行。 */
+    private static List<AccessoryRow> accessoryRows(int width, int below, List<Accessory> accessories) {
+        var rows = new ArrayList<AccessoryRow>();
+        int perLine = Math.max(1, width / QUICK_SLOT_PIXELS);
+        int top = below == 0 ? 0 : below + QUICK_GAP_PIXELS;
+        for (Accessory accessory : accessories) {
+            int lines = Math.max(1, (accessory.getSlotsCount() + perLine - 1) / perLine);
+            int height = SimpleLayout.TITLE_PIXELS + lines * QUICK_SLOT_PIXELS;
+            rows.add(new AccessoryRow(accessory, top, height, perLine));
+            top += height + QUICK_GAP_PIXELS;
+        }
+        return List.copyOf(rows);
+    }
+
+    private int rowY(AccessoryRow row) {
+        return viewport().y() + CONTENT_PAD_PIXELS + row.top() - scroll;
+    }
+
+    /** 挂件某一格里的东西；格不存在或空着返回空栈。 */
+    ItemStack quickStack(QuickSlotRef ref) {
+        for (Accessory accessory : volume.state().getAccessoriesList()) {
+            if (accessory.getId().equals(ref.getAccessory()) && ref.getSlot() < accessory.getSlotsCount()) {
+                return decode(accessory.getSlots(ref.getSlot()));
+            }
+        }
+        return ItemStack.EMPTY;
+    }
+
+    private static ItemStack decode(AccessorySlot slot) {
+        var player = Minecraft.getInstance().player;
+        if (slot.getStackNbt().isEmpty() || player == null) {
+            return ItemStack.EMPTY;
+        }
+        return StackCodec.decode(slot.getStackNbt(), player.registryAccess());
     }
 
     private void collect(Container container, int depth, Map<String, Container> byId,
@@ -410,6 +478,18 @@ final class SimplePanel {
             String item = interior == null ? "" : interior.itemAt(x, y);
             return new Hit(item.isEmpty() ? Target.VIEW : Target.ITEM, tile.container(), item);
         }
+        int left = frame.x() + SIDE_PIXELS;
+        for (AccessoryRow row : accessoryRows) {
+            int top = rowY(row) + SimpleLayout.TITLE_PIXELS;
+            if (y < top || y >= rowY(row) + row.height() || x < left) {
+                continue;
+            }
+            int column = (int) ((x - left) / QUICK_SLOT_PIXELS);
+            int index = (int) ((y - top) / QUICK_SLOT_PIXELS) * row.perLine() + column;
+            if (column < row.perLine() && index < row.accessory().getSlotsCount()) {
+                return new Hit(Target.QUICK, row.accessory().getId(), Integer.toString(index));
+            }
+        }
         return new Hit(Target.BACKGROUND, "", "");
     }
 
@@ -419,6 +499,9 @@ final class SimplePanel {
         if (take != null || !picked.isEmpty()) {
             // 滚轮高亮或数量条开着时，这一块由清单和数量条说明，不再叠一个原版提示。
             return ItemStack.EMPTY;
+        }
+        if (hit.target() == Target.QUICK) {
+            return quickStack(hit.quickRef());
         }
         return hit.target() == Target.ITEM ? volume.stack(hit.item()) : ItemStack.EMPTY;
     }
@@ -448,7 +531,7 @@ final class SimplePanel {
             return true;
         }
         scroll = SimpleLayout.clampScroll(scroll - (int) Math.round(amount * SimpleLayout.SCROLL_STEP_PIXELS),
-                SimpleLayout.height(tiles), contentHeight());
+                contentPixels, contentHeight());
         return true;
     }
 
@@ -608,7 +691,7 @@ final class SimplePanel {
             if (tile.container().equals(container)) {
                 int height = contentHeight();
                 if (tile.top() < scroll || tile.bottom() > scroll + height) {
-                    scroll = SimpleLayout.clampScroll(tile.top(), SimpleLayout.height(tiles), height);
+                    scroll = SimpleLayout.clampScroll(tile.top(), contentPixels, height);
                 }
                 return;
             }
@@ -659,13 +742,16 @@ final class SimplePanel {
         }
         if (help) {
             drawHelp(context, font, view);
-        } else if (blocks.isEmpty()) {
+        } else if (blocks.isEmpty() && accessoryRows.isEmpty()) {
             drawEmpty(context, view);
         } else {
             context.enableScissor(view.x(), view.y(), view.right(), view.bottom());
             try {
                 for (int index = 0; index < tiles.size(); index++) {
                     drawTile(context, font, view, tiles.get(index), blocks.get(index), hovered);
+                }
+                for (AccessoryRow row : accessoryRows) {
+                    drawAccessory(context, font, view, row, hovered);
                 }
             } finally {
                 context.disableScissor();
@@ -927,6 +1013,37 @@ final class SimplePanel {
         }
     }
 
+    /** 挂件的一行：标题条（左侧色条是挂件自己的颜色），下面一排快捷格，格里画物品和数量。 */
+    private void drawAccessory(GuiGraphicsExtractor context, Font font, Rect view, AccessoryRow row, Hit hovered) {
+        int left = frame.x() + SIDE_PIXELS;
+        int top = rowY(row);
+        if (top >= view.bottom() || top + row.height() <= view.y()) {
+            return;
+        }
+        int right = left + frame.width() - SIDE_PIXELS * 2;
+        int bottom = top + SimpleLayout.TITLE_PIXELS;
+        var accessory = row.accessory();
+        context.fillGradient(left, top, right, bottom, color(ThemeTokens.HEADER), color(ThemeTokens.HEADER_BOTTOM));
+        context.fill(left, top, left + STRIP_WIDTH_PIXELS, bottom, OPAQUE_RGB | accessory.getColor());
+        int textLeft = left + TITLE_TEXT_X;
+        context.text(font, fitted(font, accessory.getTitle(), right - textLeft), textLeft, top + TITLE_TEXT_Y,
+                color(ThemeTokens.TEXT), false /* shadow */);
+        for (int index = 0; index < accessory.getSlotsCount(); index++) {
+            int x = left + index % row.perLine() * QUICK_SLOT_PIXELS;
+            int y = bottom + index / row.perLine() * QUICK_SLOT_PIXELS;
+            boolean over = hovered.target() == Target.QUICK && hovered.container().equals(accessory.getId())
+                    && hovered.item().equals(Integer.toString(index));
+            context.fill(x, y, x + QUICK_SLOT_PIXELS, y + QUICK_SLOT_PIXELS, color(ThemeTokens.PREVIEW_BACKGROUND));
+            context.outline(x, y, QUICK_SLOT_PIXELS, QUICK_SLOT_PIXELS,
+                    color(over ? ThemeTokens.INVENTORY_HOVER_BORDER : ThemeTokens.INVENTORY_BORDER));
+            ItemStack stack = decode(accessory.getSlots(index));
+            if (!stack.isEmpty()) {
+                context.item(stack, x + QUICK_ITEM_INSET, y + QUICK_ITEM_INSET);
+                context.itemDecorations(font, stack, x + QUICK_ITEM_INSET, y + QUICK_ITEM_INSET);
+            }
+        }
+    }
+
     /**
      * 放不下时来源那一块的边：错误色、粗两像素、四角实心、四条边断成一段一段。强调色偏红的主题里，
      * 占用轮廓也是红的细实线，靠粗细和断续还分得出来。
@@ -1078,7 +1195,7 @@ final class SimplePanel {
     }
 
     private void drawScrollbar(GuiGraphicsExtractor context, Rect view) {
-        int content = SimpleLayout.height(tiles);
+        int content = contentPixels;
         int shown = contentHeight();
         if (content <= shown || shown <= 0) {
             return;
@@ -1235,6 +1352,42 @@ final class SimplePanel {
     }
 
     /** 某一块内景的中心；没排出来或不在视口里返回 null。 */
+    /** 栏里列出的挂件实例号，从上到下。 */
+    List<String> accessories(Place place) {
+        rebuild(place);
+        return accessoryRows.stream().map(row -> row.accessory().getId()).toList();
+    }
+
+    /** 把这件挂件的一行滚到看得见的地方。 */
+    void revealAccessory(Place place, String accessory) {
+        rebuild(place);
+        for (AccessoryRow row : accessoryRows) {
+            if (row.accessory().getId().equals(accessory)) {
+                int height = contentHeight();
+                if (row.top() < scroll || row.top() + row.height() > scroll + height) {
+                    scroll = SimpleLayout.clampScroll(row.top(), contentPixels, height);
+                }
+                return;
+            }
+        }
+    }
+
+    /** 挂件某一格的中心（GUI 坐标）；没排出来或滚出视口返回 null。 */
+    double[] quickPoint(Place place, String accessory, int index) {
+        rebuild(place);
+        Rect view = viewport();
+        for (AccessoryRow row : accessoryRows) {
+            if (row.accessory().getId().equals(accessory) && index < row.accessory().getSlotsCount()) {
+                double x = frame.x() + SIDE_PIXELS + index % row.perLine() * QUICK_SLOT_PIXELS
+                        + QUICK_SLOT_PIXELS / 2.0;
+                double y = rowY(row) + SimpleLayout.TITLE_PIXELS + index / row.perLine() * QUICK_SLOT_PIXELS
+                        + QUICK_SLOT_PIXELS / 2.0;
+                return view.contains(x, y) ? new double[] {x, y} : null;
+            }
+        }
+        return null;
+    }
+
     double[] wellPoint(Place place, String container) {
         rebuild(place);
         Rect view = viewport();
