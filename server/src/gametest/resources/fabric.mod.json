@@ -9,7 +9,9 @@
       "dev.kizuna.bs3d.vanilla.server.TakeOffFixtures"
     ],
     "fabric-gametest": [
+      "dev.kizuna.bs3d.vanilla.server.AccessoryCellGameTest",
       "dev.kizuna.bs3d.vanilla.server.ResultSlotTransferGameTest",
+      "dev.kizuna.bs3d.vanilla.server.RecipeBookGameTest",
       "dev.kizuna.bs3d.vanilla.server.TakeOffListGameTest"
     ]
   },

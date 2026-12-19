@@ -17,6 +17,11 @@ public final class SimpleAccess {
         return ((StationHost) screen).stationPanel();
     }
 
+    /** 窗口下方那行「已从背包取用」；没在显示时为空串。 */
+    public static String bagTakeNotice(AbstractContainerScreen<?> screen) {
+        return panel(screen).bagTakeNotice();
+    }
+
     /** 栏里列出的挂件实例号，从上到下。 */
     public static List<String> accessories(AbstractContainerScreen<?> screen) {
         var panel = panel(screen);

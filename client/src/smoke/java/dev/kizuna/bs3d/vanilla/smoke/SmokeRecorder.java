@@ -23,17 +23,24 @@ final class SmokeRecorder {
     }
 
     static void start(String name, int width, int height) {
+        if (OUTPUT != null) {
+            start(new File(OUTPUT), name, 0, 0, width, height);
+        }
+    }
+
+    /** 录到指定目录，不看环境变量：给本来就要交片子的验收用。x、y 是窗口在屏幕上的左上角。 */
+    static void start(File output, String name, int x, int y, int width, int height) {
         // 抓当前 DISPLAY（就是这次验收自己的 Xvfb），不碰用户桌面。
-        if (OUTPUT == null || ffmpeg != null) {
+        if (ffmpeg != null) {
             return;
         }
         try {
             ffmpeg = new ProcessBuilder("ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab",
                     "-framerate", Integer.toString(FRAMES_PER_SECOND), "-video_size", width + "x" + height,
-                    "-i", System.getenv("DISPLAY"), "-c:v", "libx264", "-preset", "ultrafast",
-                    new File(OUTPUT, name + ".mkv").getPath())
+                    "-i", System.getenv("DISPLAY") + "+" + x + "," + y, "-c:v", "libx264", "-preset", "ultrafast",
+                    new File(output, name + ".mkv").getPath())
                     .redirectErrorStream(true)
-                    .redirectOutput(new File(OUTPUT, name + "-ffmpeg.log"))
+                    .redirectOutput(new File(output, name + "-ffmpeg.log"))
                     .start();
         } catch (IOException failure) {
             throw new IllegalStateException("录屏起不来", failure);

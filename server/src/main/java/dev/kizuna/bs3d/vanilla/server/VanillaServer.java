@@ -43,6 +43,15 @@ public final class VanillaServer implements ModInitializer, FabricServerModule {
                 });
     }
 
+    /** 配方书刚从这名玩家的随身容器取了 count 件料；没接本附属的客户端收不到。 */
+    static void materialsTaken(ServerPlayer player, int count) {
+        for (var session : SESSIONS) {
+            if (session.belongsTo(player)) {
+                session.materialsTaken(count);
+            }
+        }
+    }
+
     static void forget(MenuSession session) {
         SESSIONS.remove(session);
     }

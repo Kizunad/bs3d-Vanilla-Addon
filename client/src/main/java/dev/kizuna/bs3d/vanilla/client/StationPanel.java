@@ -52,6 +52,12 @@ import net.minecraft.world.item.ItemStack;
 public final class StationPanel implements WornPreview.EquipmentActions {
     private static final int GAP_PIXELS = 4;
     private static final int BUTTON_PIXELS = 16;
+    /** 配方书取料提示：显示多久、最后多久淡出、字到边的空。 */
+    private static final int NOTICE_TICKS = 60;
+    private static final int NOTICE_FADE_TICKS = 10;
+    private static final int NOTICE_PAD_PIXELS = 4;
+    private static final int ALPHA_SHIFT = 24;
+    private static final int RGB_MASK = 0x00FFFFFF;
     /** 原版格子里物品图标的边长。 */
     private static final int SLOT_ICON_PIXELS = 16;
     private static final int DRAG_THRESHOLD_SQUARED_PIXELS = 9;
@@ -105,6 +111,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private long seenRejection;
     /** 最近一次被拒绝的操作来自哪个菜单槽，描红边用；不是原版格子时为 -1。 */
     private int rejectedSlot = -1;
+    /** 已经提示过的最后一次「配方书从随身容器取料」；新页面从当前序号起算，不重播上一页的。 */
+    private long seenBagTake;
+    private String bagTakeText = "";
+    private int bagTakeTicks;
 
     public StationPanel(AbstractContainerScreen<?> screen) {
         this.screen = screen;
@@ -114,6 +124,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         player = new WornPreview(volume, this);
         simple = new SimplePanel(volume);
         seenRejection = addon.rejection().serial();
+        seenBagTake = addon.bagTake().serial();
         if (addon.takeOpenedByKey()) {
             // 这一页是按打开背包键开出来的：键多半还按着，这一次松开不关页。
             openKeyHold.opened(volume.openKeyDown());
@@ -200,6 +211,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     /** 每 tick 一次，页面显不显示两侧场景都调：放不下的反馈按刻计时；打开背包键按一下松开关掉玩家背包页。 */
     public void tick() {
         simple.tick();
+        tickBagTake();
         if (!(screen instanceof InventoryScreen)) {
             return;
         }
@@ -272,6 +284,52 @@ public final class StationPanel implements WornPreview.EquipmentActions {
 
     public void draw(GuiGraphicsExtractor context, int mx, int my) {
         // 页面状态就绪后绘制人物、内景与同一事务的反馈。
+        drawScene(context, mx, my);
+        // 配方书展开时两侧场景整个收起，取料提示要在这时候看得到，所以不跟着场景走。
+        drawBagTake(context);
+    }
+
+    private void tickBagTake() {
+        var latest = addon.bagTake();
+        if (latest.serial() != seenBagTake) {
+            seenBagTake = latest.serial();
+            bagTakeText = I18n.get("bs3d_vanilla.recipe_book.from_bags", latest.count());
+            bagTakeTicks = NOTICE_TICKS;
+        } else if (bagTakeTicks > 0) {
+            bagTakeTicks--;
+        }
+    }
+
+    /** 正显示着的取料提示；没有时为空串。同包的验收探针也读它。 */
+    String bagTakeNotice() {
+        // 旧版界面保持原样，只在新版界面提示。
+        return bagTakeTicks > 0 && InventoryUiClient.usesModernWindows() ? bagTakeText : "";
+    }
+
+    private void drawBagTake(GuiGraphicsExtractor context) {
+        String text = bagTakeNotice();
+        if (text.isEmpty()) {
+            return;
+        }
+        // 贴在原版窗口下沿外面、左右居中，不压格子；最后几刻淡出。
+        var font = Minecraft.getInstance().font;
+        int width = font.width(text) + NOTICE_PAD_PIXELS * 2;
+        int height = font.lineHeight + NOTICE_PAD_PIXELS * 2;
+        int x = host.stationLeft() + (host.stationWidth() - width) / 2;
+        int y = Math.min(host.stationTop() + host.stationHeight() + GAP_PIXELS, screen.height - height);
+        context.fill(x, y, x + width, y + height, faded(ThemeTokens.HUD_BACKGROUND));
+        context.outline(x, y, width, height, faded(ThemeTokens.BORDER));
+        context.text(font, text, x + NOTICE_PAD_PIXELS, y + NOTICE_PAD_PIXELS + 1, faded(ThemeTokens.TEXT),
+                false /* shadow */);
+    }
+
+    private int faded(String token) {
+        int tint = color(token);
+        int alpha = (tint >>> ALPHA_SHIFT) * Math.min(bagTakeTicks, NOTICE_FADE_TICKS) / NOTICE_FADE_TICKS;
+        return alpha << ALPHA_SHIFT | tint & RGB_MASK;
+    }
+
+    private void drawScene(GuiGraphicsExtractor context, int mx, int my) {
         if (!enabled()) {
             return;
         }
@@ -677,8 +735,11 @@ public final class StationPanel implements WornPreview.EquipmentActions {
                 }
             }
             case QUICK -> {
-                // 挂件的格：按着打开背包键点，整格取回物品栏（服务端先并堆再找空格）。往里放走物品栏那边的按住点。
-                if (left && !carrying && quickMove() && !simple.quickStack(hit.quickRef()).isEmpty()) {
+                // 挂件的格：光标上拿着东西就整组放进这一格，不收时状态行写原因；
+                // 空手按着打开背包键点，整格取回物品栏（服务端先并堆再找空格）。
+                if (left && carrying) {
+                    submit(DragTransfer.newBuilder().setCursor(true /* cursor */).setQuick(hit.quickRef()));
+                } else if (left && quickMove() && !simple.quickStack(hit.quickRef()).isEmpty()) {
                     volume.takeQuick(hit.quickRef());
                 }
             }
@@ -1210,8 +1271,11 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             }
         }
         if (simpleShown()) {
-            // 栏里没有具体格位：松在哪一块上就放进哪件容器。
+            // 容器块没有具体格位：松在哪一块上就放进哪件容器。挂件一格一件，松在哪一格就放进哪一格。
             var hit = simple.hit(place(), x, y);
+            if (hit.quickRef() != null) {
+                return source.setQuick(hit.quickRef());
+            }
             return hit.onBlock() ? source.setBag(automatic(hit.container())) : null;
         }
         var target = manual(x, y);

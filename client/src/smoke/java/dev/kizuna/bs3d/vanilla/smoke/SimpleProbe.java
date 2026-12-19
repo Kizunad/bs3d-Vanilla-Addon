@@ -31,13 +31,19 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.AbstractWidget;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.navigation.ScreenPosition;
 import net.minecraft.client.gui.screens.AccessibilityOnboardingScreen;
 import net.minecraft.client.gui.screens.ConnectScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.AbstractFurnaceScreen;
+import net.minecraft.client.gui.screens.inventory.CraftingScreen;
 import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.client.gui.screens.recipebook.RecipeBookComponent;
+import net.minecraft.client.gui.screens.recipebook.RecipeButton;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
@@ -45,8 +51,10 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.inventory.CraftingContainer;
 import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -73,6 +81,21 @@ public final class SimpleProbe implements ClientModInitializer {
     private static final String MODE = "simple";
     /** 语言验收：同一套夹具，中文、英文各画一遍随身容器栏，英文下画出来的字不许有汉字（容器标题除外，见 planLanguages）。 */
     private static final String LANG_MODE = "simple-lang";
+    /** 配方书验收：料全在背包里，点配方填格、成组填、换配方退料、取成品，录一段片子。 */
+    private static final String RECIPES_MODE = "simple-recipes";
+    /** 同一个场景跑在没接配方书的旧代码上，只拍现状：有料的配方不该显示成能做。 */
+    private static final String RECIPES_BEFORE_MODE = "simple-recipes-before";
+    private static final String RECIPES_WORLD = VanillaFixture.SIMPLE_WORLD_PREFIX + "recipes";
+    /** 夹具放在背篓里的圆石、灵草囊里的原木，和一只熔炉要的圆石。 */
+    private static final int BAG_COBBLE = 32;
+    private static final int BAG_LOGS = 4;
+    private static final int FURNACE_COBBLE = 8;
+    private static final int PLANKS = 4;
+    private static final int BOOK_BUTTON_WIDTH = 20;
+    private static final int BOOK_BUTTON_HEIGHT = 18;
+    private static final double SLOT_CENTRE = 8;
+    /** 录像里每一步停这么多 tick，人眼才跟得上。 */
+    private static final int FILM_TICKS = 30;
     private static final java.util.regex.Pattern HAN =
             java.util.regex.Pattern.compile("[\\p{IsHan}\\u3000-\\u303f\\uff00-\\uffef]+");
     private static final String FULL_WORLD = VanillaFixture.SIMPLE_WORLD_PREFIX + "full";
@@ -127,6 +150,8 @@ public final class SimpleProbe implements ClientModInitializer {
     private static final String ACCESSORY_SURVIVAL = "accessory-epage-survival.png";
     private static final String ACCESSORY_ROWS = "accessory-simple-rows.png";
     private static final String ACCESSORY_TAKEN = "accessory-simple-taken.png";
+    private static final String ACCESSORY_DRAGGED = "accessory-simple-dragged.png";
+    private static final String ACCESSORY_REFUSED = "accessory-simple-refused.png";
 
     /** 一套界面风格：哪一版界面、哪个主题。slug 进截图文件名。 */
     private record Style(String slug, UiVersion version, String theme) {}
@@ -182,14 +207,19 @@ public final class SimpleProbe implements ClientModInitializer {
     private boolean innerVisible;
     /** 这一趟跑语言验收（-Dvanilla.smoke.probe=simple-lang），不跑常规那一长串。 */
     private boolean languages;
+    /** 这一趟跑配方书验收；recipesBefore 表示跑在旧代码上，只拍现状。 */
+    private boolean recipes;
+    private boolean recipesBefore;
 
     @Override
     public void onInitializeClient() {
         String probe = System.getProperty(InputProbe.PROPERTY);
-        if (!MODE.equals(probe) && !LANG_MODE.equals(probe)) {
+        if (!List.of(MODE, LANG_MODE, RECIPES_MODE, RECIPES_BEFORE_MODE).contains(String.valueOf(probe))) {
             return;
         }
         languages = LANG_MODE.equals(probe);
+        recipes = RECIPES_MODE.equals(probe) || RECIPES_BEFORE_MODE.equals(probe);
+        recipesBefore = RECIPES_BEFORE_MODE.equals(probe);
         ContainerDetails.register(Identifier.fromNamespaceAndPath("bs3d_vanilla_smoke", "weights"), weights);
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         LevelRenderEvents.END_MAIN.register(context -> frames++);
@@ -212,6 +242,8 @@ public final class SimpleProbe implements ClientModInitializer {
                 input = new XInput();
                 if (languages) {
                     planLanguages();
+                } else if (recipes) {
+                    planRecipes();
                 } else {
                     plan();
                 }
@@ -584,6 +616,44 @@ public final class SimpleProbe implements ClientModInitializer {
             require(toolRollSlot(client).is(Items.IRON_PICKAXE), "镐应当回到工具套第一格");
             return true;
         });
+        // 不按键直接拖：从物品栏按下拿起，拖到工具套第一格松开。
+        quickClick("B+click pickaxe out again", client -> SimpleAccess.quickPoint(page(client), toolRoll(), 0));
+        point("pointer on the pickaxe", client -> SimpleAccess.slotPoint(page(client),
+                client.player.getInventory().findSlotMatchingItem(new ItemStack(Items.IRON_PICKAXE))));
+        act("press on the pickaxe", () -> input.button(XInput.LEFT, true));
+        point("drag to the tool roll slot", client -> SimpleAccess.quickPoint(page(client), toolRoll(), 0));
+        act("release on the tool roll slot", () -> input.button(XInput.LEFT, false));
+        step("dragged pickaxe is in the tool roll", client -> {
+            if (VanillaClient.instance().busy()) {
+                return false;
+            }
+            require(toolRollSlot(client).is(Items.IRON_PICKAXE), "拖过去的镐应当在工具套第一格");
+            require(client.player.containerMenu.getCarried().isEmpty(), "光标上不该还有东西");
+            return true;
+        });
+        shot(ACCESSORY_DRAGGED);
+        // 拿着面包点同一格：不收，面包留在光标上，状态行写原因。
+        step("give bread", client -> {
+            client.getConnection().sendCommand("item replace entity @s hotbar." + BREAD_SLOT + " with bread 3");
+            return true;
+        });
+        step("bread arrived", client -> client.player.getInventory().getItem(BREAD_SLOT).is(Items.BREAD));
+        point("pointer on the bread", client -> SimpleAccess.slotPoint(page(client), BREAD_SLOT));
+        act("pick up the bread", () -> input.click(XInput.LEFT));
+        point("pointer on the tool roll slot", client -> SimpleAccess.quickPoint(page(client), toolRoll(), 0));
+        act("click the slot with bread", () -> input.click(XInput.LEFT));
+        step("bread refused and kept on the cursor", client -> {
+            if (VanillaClient.instance().busy()) {
+                return false;
+            }
+            require(client.player.containerMenu.getCarried().is(Items.BREAD), "被拒的面包应当还在光标上");
+            require(toolRollSlot(client).is(Items.IRON_PICKAXE), "工具套第一格的镐不该变");
+            return true;
+        });
+        shot(ACCESSORY_REFUSED);
+        point("pointer back on the bread slot", client -> SimpleAccess.slotPoint(page(client), BREAD_SLOT));
+        act("put the bread back", () -> input.click(XInput.LEFT));
+        awayFromPanel();
     }
 
     private static String toolRoll() {
@@ -757,6 +827,266 @@ public final class SimpleProbe implements ClientModInitializer {
             client.stop();
             return true;
         });
+    }
+
+    // ---------------------------------------------------------------- 配方书
+
+    private void planRecipes() {
+        world(RECIPES_WORLD);
+        language("zh_cn");
+        step("know every recipe", client -> {
+            client.options.guiScale().set(WIDE_GUI_SCALE);
+            client.resizeGui();
+            client.getConnection().sendCommand("recipe give @s *");
+            settle();
+            return true;
+        });
+        step("open crafting table", client -> {
+            client.getConnection().sendCommand("vanilla-fixture craft");
+            return true;
+        });
+        step("crafting page ready", client -> {
+            if (!(client.gui.screen() instanceof CraftingScreen screen) || !ready(screen)) {
+                return false;
+            }
+            requireMaterials(client, BAG_COBBLE, 0, 0);
+            return true;
+        });
+        step("start film", client -> {
+            away(client);
+            var window = client.getWindow();
+            int[] x = new int[1];
+            int[] y = new int[1];
+            GLFW.glfwGetWindowPos(window.handle(), x, y);
+            SmokeRecorder.start(client.gameDirectory, recipesBefore ? "recipes-before" : "recipes", x[0], y[0],
+                    window.getScreenWidth(), window.getScreenHeight());
+            wait = FILM_TICKS;
+            return true;
+        });
+        shot(recipesBefore ? "recipes-before-closed.png" : "recipes-00-closed.png");
+        toggleBook("crafting table", true);
+        craftableOnly("crafting table");
+        if (recipesBefore) {
+            step("furnace is not offered", client -> {
+                require(recipe(client, Items.FURNACE) == null, "旧代码不算背包里的圆石，却列出了熔炉");
+                return true;
+            });
+            awayFromPanel();
+            shot("recipes-before-table.png");
+            close();
+            openInventoryWithBook();
+            awayFromPanel();
+            shot("recipes-before-inventory.png");
+            finishRecipes();
+            return;
+        }
+        step("furnace is offered from the bag", client -> {
+            require(recipe(client, Items.FURNACE) != null, "背篓里有 32 个圆石，配方书应当列出熔炉");
+            return true;
+        });
+        awayFromPanel();
+        shot("recipes-01-offered.png");
+        point("pointer on furnace", client -> recipe(client, Items.FURNACE));
+        film("click furnace", () -> input.click(XInput.LEFT));
+        step("one furnace laid out from the bag", client -> {
+            requireMaterials(client, BAG_COBBLE - FURNACE_COBBLE, 0, FURNACE_COBBLE);
+            require(client.player.containerMenu.getSlot(0).getItem().is(Items.FURNACE), "成品格里应当是熔炉");
+            requireNotice(client, FURNACE_COBBLE);
+            return true;
+        });
+        shot("recipes-02-one.png");
+        // 配方书开着时右侧 3D 栏整栏收起（原有规则）；合上一次，让片子里看得到背篓少了 8 个。
+        toggleBook("after one furnace", false);
+        step("column is back beside the filled grid", client -> {
+            require(SimpleAccess.shown(page(client)), "合上配方书以后右侧应当是随身容器栏");
+            requireMaterials(client, BAG_COBBLE - FURNACE_COBBLE, 0, FURNACE_COBBLE);
+            return true;
+        });
+        awayFromPanel();
+        shot("recipes-02b-bag.png");
+        step("notice is gone", client -> SimpleAccess.bagTakeNotice(page(client)).isEmpty());
+        toggleBook("after showing the bag", true);
+        point("pointer on furnace again", client -> recipe(client, Items.FURNACE));
+        film("hold shift", () -> input.key(XInput.SHIFT, true));
+        film("shift-click furnace", () -> input.click(XInput.LEFT));
+        // 提示只留 60 刻：先核对、截图，再松开潜行键。
+        step("all cobblestone laid out", client -> {
+            requireMaterials(client, 0, 0, BAG_COBBLE);
+            requireNotice(client, BAG_COBBLE - FURNACE_COBBLE);
+            return true;
+        });
+        shot("recipes-03-all.png");
+        film("release shift", () -> input.key(XInput.SHIFT, false));
+        point("pointer on planks", client -> recipe(client, Items.OAK_PLANKS));
+        film("click planks", () -> input.click(XInput.LEFT));
+        step("cobblestone went back, one log came out", client -> {
+            requireMaterials(client, 0, BAG_COBBLE, 0);
+            require(inBags(Items.OAK_LOG) == BAG_LOGS - 1, "灵草囊里应当剩 3 根原木，实际 " + inBags(Items.OAK_LOG));
+            require(client.player.containerMenu.getSlot(0).getItem().is(Items.OAK_PLANKS), "成品格里应当是木板");
+            return true;
+        });
+        shot("recipes-04-switched.png");
+        point("pointer on the result", client -> resultPoint(client));
+        film("hold shift for the result", () -> input.key(XInput.SHIFT, true));
+        film("shift-click the result", () -> input.click(XInput.LEFT));
+        film("release shift after the result", () -> input.key(XInput.SHIFT, false));
+        step("planks taken once", client -> {
+            int planks = client.player.getInventory().countItem(Items.OAK_PLANKS);
+            require(planks == PLANKS, "应当拿到 4 块木板，实际 " + planks);
+            require(inBags(Items.OAK_LOG) == BAG_LOGS - 1, "只该用掉一根原木，囊里剩 " + inBags(Items.OAK_LOG));
+            requireMaterials(client, 0, BAG_COBBLE, 0);
+            return true;
+        });
+        awayFromPanel();
+        shot("recipes-05-taken.png");
+        close();
+        // 随身合成格（E 页）走同一套：再点一次木板。
+        openInventoryWithBook();
+        point("pointer on planks on the inventory page", client -> recipe(client, Items.OAK_PLANKS));
+        film("click planks on the inventory page", () -> input.click(XInput.LEFT));
+        step("inventory grid filled from the bag", client -> {
+            require(inBags(Items.OAK_LOG) == BAG_LOGS - 2, "囊里应当剩 2 根原木，实际 " + inBags(Items.OAK_LOG));
+            require(client.player.containerMenu.getSlot(0).getItem().is(Items.OAK_PLANKS), "成品格里应当是木板");
+            return true;
+        });
+        shot("recipes-06-inventory.png");
+        finishRecipes();
+    }
+
+    private void finishRecipes() {
+        step("finish", client -> {
+            SmokeRecorder.stop();
+            System.out.println("SIMPLE_PROBE_OK " + passed.size() + " steps " + (recipesBefore ? "recipes-before" : "recipes"));
+            client.disconnectFromWorld(ClientLevel.DEFAULT_QUIT_MESSAGE);
+            client.stop();
+            return true;
+        });
+    }
+
+    /** 用真鼠标点配方书按钮，核对开合。 */
+    private void toggleBook(String where, boolean open) {
+        point(where + ": pointer on the book button", client -> {
+            var at = (ScreenPosition) call(page(client), "getRecipeBookButtonPosition");
+            return new double[] {at.x() + BOOK_BUTTON_WIDTH / 2.0, at.y() + BOOK_BUTTON_HEIGHT / 2.0};
+        });
+        film(where + ": click the book button", () -> input.click(XInput.LEFT));
+        step(where + (open ? ": book open" : ": book closed"), client -> {
+            require(book(client).isVisible() == open, open ? "配方书没打开" : "配方书没合上");
+            return true;
+        });
+    }
+
+    /** 按 B 开 E 页；工作台里开着的配方书会沿用过来，这时右侧不出 3D 栏，所以不走 openByKey 的核对。 */
+    private void openInventoryWithBook() {
+        act("tap open key with the book remembered", () -> input.tap(KEY_B));
+        step("inventory page ready with the book", client -> {
+            if (!(client.gui.screen() instanceof InventoryScreen screen) || !ready(screen)) {
+                return false;
+            }
+            require(book(client).isVisible(), "E 页应当沿用开着的配方书");
+            return true;
+        });
+    }
+
+    private void craftableOnly(String where) {
+        point(where + ": pointer on the craftable filter",
+                client -> centre((AbstractWidget) field(book(client), "filterButton")));
+        film(where + ": click the craftable filter", () -> input.click(XInput.LEFT));
+        step(where + ": only craftable recipes", client -> {
+            require((Boolean) ((CycleButton<?>) field(book(client), "filterButton")).getValue(), "没切到只看能做的");
+            return true;
+        });
+    }
+
+    /** 做一次输入，停够录像要的时间。 */
+    private void film(String name, Runnable action) {
+        act(name, action);
+        step(name + ": hold for the film", client -> {
+            SmokeRecorder.mark(name);
+            wait = FILM_TICKS;
+            return true;
+        });
+    }
+
+    /** 圆石在背包、物品栏、合成格里各有多少；三处加起来一直是 BAG_COBBLE。 */
+    private static void requireMaterials(Minecraft client, int bags, int carried, int grid) {
+        int laid = 0;
+        for (var slot : client.player.containerMenu.slots) {
+            if (slot.container instanceof CraftingContainer && slot.getItem().is(Items.COBBLESTONE)) {
+                laid += slot.getItem().getCount();
+            }
+        }
+        require(inBags(Items.COBBLESTONE) == bags && carried(client) == carried && laid == grid,
+                "圆石应当是背包 " + bags + "、物品栏 " + carried + "、合成格 " + grid + "，实际 "
+                        + inBags(Items.COBBLESTONE) + "、" + carried(client) + "、" + laid);
+    }
+
+    /** 配方书取料以后窗口下方那一行：件数要和真从背包里拿走的一样。 */
+    private static void requireNotice(Minecraft client, int count) {
+        String notice = SimpleAccess.bagTakeNotice(page(client));
+        require(notice.equals("已从背包取用 " + count + " 件材料"), "取料提示不对：「" + notice + "」");
+    }
+
+    private static int inBags(Item kind) {
+        return volume().state().getItemsList().stream().map(item -> volume().stack(item.getId()))
+                .filter(stack -> stack.is(kind)).mapToInt(ItemStack::getCount).sum();
+    }
+
+    private static RecipeBookComponent<?> book(Minecraft client) {
+        return (RecipeBookComponent<?>) field(page(client), "recipeBookComponent");
+    }
+
+    /** 这一页上成品是 kind 的配方按钮中心；没列出来返回 null。 */
+    private static double[] recipe(Minecraft client, Item kind) {
+        var buttons = (List<?>) field(field(book(client), "recipeBookPage"), "buttons");
+        for (Object button : buttons) {
+            var widget = (RecipeButton) button;
+            if (widget.visible && widget.getDisplayStack().is(kind)) {
+                return centre(widget);
+            }
+        }
+        return null;
+    }
+
+    private static double[] resultPoint(Minecraft client) {
+        var host = (dev.kizuna.bs3d.vanilla.client.StationHost) page(client);
+        var slot = page(client).getMenu().getSlot(0);
+        return new double[] {host.stationLeft() + slot.x + SLOT_CENTRE, host.stationTop() + slot.y + SLOT_CENTRE};
+    }
+
+    private static double[] centre(AbstractWidget widget) {
+        return new double[] {widget.getX() + widget.getWidth() / 2.0, widget.getY() + widget.getHeight() / 2.0};
+    }
+
+    /** 原版配方书没有公开控件位置，验收从字段里读；字段改名会直接抛异常。 */
+    private static Object field(Object owner, String name) {
+        for (Class<?> type = owner.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                var field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                return field.get(owner);
+            } catch (NoSuchFieldException missing) {
+                // 往父类找。
+            } catch (IllegalAccessException failure) {
+                throw new IllegalArgumentException(failure);
+            }
+        }
+        throw new IllegalArgumentException(owner.getClass() + " 没有字段 " + name);
+    }
+
+    private static Object call(Object owner, String name) {
+        for (Class<?> type = owner.getClass(); type != null; type = type.getSuperclass()) {
+            try {
+                var method = type.getDeclaredMethod(name);
+                method.setAccessible(true);
+                return method.invoke(owner);
+            } catch (NoSuchMethodException missing) {
+                // 往父类找。
+            } catch (ReflectiveOperationException failure) {
+                throw new IllegalArgumentException(failure);
+            }
+        }
+        throw new IllegalArgumentException(owner.getClass() + " 没有方法 " + name);
     }
 
     /** 换界面语言并等资源重载完；和玩家在语言设置里点选走同一条路。 */
@@ -1580,7 +1910,9 @@ public final class SimpleProbe implements ClientModInitializer {
 
     private void releaseHeld() {
         input.key(KEY_B, false);
+        input.key(XInput.SHIFT, false);
         input.button(XInput.LEFT, false);
+        SmokeRecorder.stop();
     }
 
     // ---------------------------------------------------------------- 读状态

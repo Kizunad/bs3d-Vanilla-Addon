@@ -3,7 +3,8 @@
   "package": "dev.kizuna.bs3d.vanilla.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
-    "ScreenHandlerAccess"
+    "ScreenHandlerAccess",
+    "ServerPlaceRecipeMixin"
   ],
   "injectors": {
     "defaultRequire": 1

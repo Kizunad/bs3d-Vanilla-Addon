@@ -7,3 +7,10 @@ items { id: "bs3d_vanilla_gametest:wrap" hidden_from_creative: true wearable {
   title: "测试缠布" model: "bs3d_vanilla_gametest:wrap"
   slots { layer: "bs3d_vanilla_gametest:wrap" bone: "r_forearm" }
 } }
+items { id: "bs3d_vanilla_gametest:sheath" hidden_from_creative: true accessory {
+  title: "测试剑鞘" model: "bs3d_vanilla_gametest:sheath"
+  binding { layer: "acc_back_right" bone: "chest" }
+  slots { filter { tag: "minecraft:swords" } max_count: 1 }
+  color: "#D2504B" icon: "bs3d_vanilla_gametest:group/sheath"
+  draw_ticks: 8 draw_animation: "bs3d_vanilla_gametest:draw_sheath" draw_muscles: "right_triceps_brachii"
+} }

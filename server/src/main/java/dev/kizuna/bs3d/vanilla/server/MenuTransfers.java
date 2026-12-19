@@ -1,13 +1,17 @@
 package dev.kizuna.bs3d.vanilla.server;
 
 import com.google.protobuf.ByteString;
+import dev.kizuna.backpack3d.api.WornAccessories;
+import dev.kizuna.backpack3d.item.QuickSlots;
 import dev.kizuna.backpack3d.protocol.PlayerSlots;
 import dev.kizuna.backpack3d.protocol.StackCodec;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Cell;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.QuickSlotRef;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.SavedInventory;
 import dev.kizuna.backpack3d.server.InventoryAccess;
 import dev.kizuna.backpack3d.server.PlayerAccount;
 import dev.kizuna.backpack3d.server.PlayerStorage;
+import dev.kizuna.backpack3d.service.ContainerTree;
 import dev.kizuna.backpack3d.service.CursorTransfer;
 import dev.kizuna.bs3d.vanilla.mixin.ScreenHandlerAccess;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.ActionRequest;
@@ -15,6 +19,7 @@ import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.BagDestination;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.DragTransfer;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.MenuSlot;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.PlayerSlot;
+import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ContainerInput;
@@ -226,6 +231,7 @@ final class MenuTransfers {
                 long revision = ((PlayerStorage) player).bs3d$getInventory().getRevision();
                 transaction.exchange(CursorTransfer.Request.wear(revision, transfer.getWorn()));
             }
+            case QUICK -> putQuick(player, transfer.getQuick());
             case BODY_DESTINATION -> PlayerCursor.click(player, transfer.getBodyDestination());
             case PLAYER_INVENTORY -> {
                 if (!transfer.getPlayerInventory()) {
@@ -241,6 +247,34 @@ final class MenuTransfers {
             }
             default -> throw new IllegalArgumentException("缺少物品落点");
         }
+    }
+
+    private static void putQuick(ServerPlayer player, QuickSlotRef target) {
+        // 整栈放进身上挂件的一格：空格直接放，同种没满就并进去，不交换、不拆分。
+        var handler = player.containerMenu;
+        ItemStack moving = handler.getCarried();
+        var data = ((PlayerStorage) player).bs3d$getInventory();
+        var accessory = new ContainerTree(player.registryAccess(), data, new ArrayList<>()).accessories().stream()
+                .filter(worn -> worn.getId().equals(target.getAccessory()) && !worn.getSling())
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("挂件不在身上"));
+        if (target.getSlot() < 0 || target.getSlot() >= accessory.getSlotsCount()) {
+            throw new IllegalArgumentException("挂件没有这一格");
+        }
+        var slot = accessory.getSlots(target.getSlot());
+        if (!QuickSlots.accepts(slot.getSpec(), moving)) {
+            throw new IllegalArgumentException("这一格不收这种物品");
+        }
+        ItemStack held = slot.getStackNbt().isEmpty()
+                ? ItemStack.EMPTY : StackCodec.decode(slot.getStackNbt(), player.registryAccess());
+        if (!QuickSlots.fits(slot.getSpec(), held, moving)) {
+            throw new IllegalArgumentException(held.isEmpty() ? "这一格放不下" : "这一格已经有东西了");
+        }
+        ItemStack next = moving.copyWithCount(held.getCount() + moving.getCount());
+        if (!WornAccessories.replace(player, target.getAccessory(), target.getSlot(), held, next)) {
+            throw new IllegalArgumentException("背包已变化，请重新选择物品");
+        }
+        handler.setCarried(ItemStack.EMPTY);
     }
 
     private static void putSlot(ServerPlayer player, Slot slot) {

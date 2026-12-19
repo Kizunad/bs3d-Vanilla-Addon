@@ -4,6 +4,8 @@ import com.google.protobuf.Message;
 
 import dev.kizuna.backpack3d.client.VolumeModule;
 import dev.kizuna.backpack3d.protocol.StackCodec;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Container;
+import dev.kizuna.bs3d.vanilla.protocol.RecipeMaterials;
 import dev.kizuna.bs3d.vanilla.protocol.VanillaMessages;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.ActionRequest;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.MenuState;
@@ -25,10 +27,13 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
 import net.minecraft.client.resources.language.I18n;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.entity.player.StackedItemContents;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /** 客户端只发送引用与指纹，光标栈和槽位内容始终由服务器同步。 */
 public final class VanillaClient implements ClientModule {
@@ -38,12 +43,15 @@ public final class VanillaClient implements ClientModule {
     private MenuState state = MenuState.getDefaultInstance();
     private String pending = "";
     private int pendingMenuSlot = -1;
+    /** 框架对没协商成的消息给的错误码。 */
+    private static final String NOT_READY = "NOT_READY";
     private String error = "";
     private long generation;
     private boolean openedByKey;
     /** 在途操作的来源是容器里的哪件物品；来源不是容器里的物品时为空串。 */
     private String pendingItem = "";
     private Rejection rejection = Rejection.NONE;
+    private BagTake bagTake = BagTake.NONE;
     /** 简化视图的入口：打开带随身容器栏的玩家背包页。整个客户端只有这一个，BS3D 只登记一次。 */
     private final VolumeModule.SimplePage simplePage = new VolumeModule.SimplePage() {
         @Override
@@ -117,6 +125,20 @@ public final class VanillaClient implements ClientModule {
 
     public Rejection rejection() {
         return rejection;
+    }
+
+    /**
+     * 最近一次点配方时从随身容器取了料。页面按 serial 变没变决定要不要提示。
+     *
+     * @param serial 每取一次加一；0 表示这次连接里还没有过
+     * @param count 这一次从随身容器取了几件
+     */
+    public record BagTake(long serial, int count) {
+        static final BagTake NONE = new BagTake(0, 0);
+    }
+
+    public BagTake bagTake() {
+        return bagTake;
     }
 
     private void rejected(int menuSlot, String item, String detail) {
@@ -208,9 +230,59 @@ public final class VanillaClient implements ClientModule {
                 .thenAccept(
                         result -> {
                             if (current == generation && !result.accepted()) {
-                                error = I18n.get("bs3d_vanilla.status.not_enabled", result.code());
+                                notEnabled(result.code());
                             }
                         });
+    }
+
+    /** 随身容器里的材料按哪一版算的；服务器没有本附属时为 -1，配方书只算原版物品栏。 */
+    public long materialsRevision() {
+        return runtime == null || state.getMenu().isEmpty() ? -1 : volume.state().getRevision();
+    }
+
+    /** 把随身容器里能当材料的东西计入 contents，规则和服务端取料相同；返回按哪一版算的。 */
+    public long countMaterials(StackedItemContents contents) {
+        long revision = materialsRevision();
+        if (revision >= 0) {
+            var bags = volume.state().getContainersList().stream()
+                    .map(Container::getId).collect(Collectors.toSet());
+            for (var item : volume.state().getItemsList()) {
+                var stack = volume.stack(item.getId());
+                if (bags.contains(item.getContainer()) && !onGround(item.getContainer())
+                        && RecipeMaterials.usable(stack)) {
+                    contents.accountStack(stack);
+                }
+            }
+        }
+        return revision;
+    }
+
+    private boolean onGround(String container) {
+        // 地面背包里套着的容器自己不带 grounded，要沿上级找到根。
+        var bags = volume.state().getContainersList();
+        for (String id = container; !id.isEmpty();) {
+            String current = id;
+            var bag = bags.stream().filter(entry -> entry.getId().equals(current)).findFirst();
+            if (bag.isEmpty()) {
+                return false;
+            }
+            if (bag.get().getGrounded()) {
+                return true;
+            }
+            id = bag.get().getParent();
+        }
+        return false;
+    }
+
+    private void notEnabled(String code) {
+        // 服务器没装本附属，或两端业务版本不同：框架协商时都会略去这组可选消息，订阅得到 NOT_READY，两种情况分不开。
+        // 侧栏这时不出现，原因写进聊天栏，每次连上服务器说一遍。
+        error = NOT_READY.equals(code) ? I18n.get("bs3d_vanilla.status.version_mismatch")
+                : I18n.get("bs3d_vanilla.status.not_enabled", code);
+        var player = Minecraft.getInstance().player;
+        if (player != null) {
+            player.sendSystemMessage(Component.literal(error));
+        }
     }
 
     public boolean ready(AbstractContainerScreen<?> screen) {
@@ -280,6 +352,9 @@ public final class VanillaClient implements ClientModule {
             clearPendingPreview();
         }
         state = next;
+        if (next.getBagMaterials() > 0) {
+            bagTake = new BagTake(bagTake.serial() + 1, next.getBagMaterials());
+        }
         if (next.getOperation().isEmpty()) {
             return;
         }
@@ -308,5 +383,6 @@ public final class VanillaClient implements ClientModule {
         this.runtime = null;
         error = "";
         rejection = Rejection.NONE;
+        bagTake = BagTake.NONE;
     }
 }

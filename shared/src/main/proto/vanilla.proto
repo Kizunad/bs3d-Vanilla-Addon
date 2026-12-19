@@ -54,6 +54,7 @@ message DragTransfer {
     PlayerSlot body_destination = 7;
     bool player_inventory = 8;
     kizuna.backpack3d.v1.Placement worn = 9; // 模型落点，复用 BS3D 服务端类型与占层校验。
+    kizuna.backpack3d.v1.QuickSlotRef quick = 10; // 身上挂件的一格（剑鞘、剑匣、工具套）；过滤和上限由服务端核。
   }
 }
 message PlayerSlot {
@@ -78,4 +79,5 @@ message MenuState {
   reserved 5, 6;
   reserved "elapsed_ticks", "duration_ticks";
   string detail = 7;
+  int32 bag_materials = 8; // 刚点的配方从随身容器取了几件料；只在填完那一次带上，其余时候为 0。
 }

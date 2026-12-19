@@ -8,6 +8,7 @@
     "CreativeInventoryScreenMixin",
     "CreativeSlotAccess",
     "RecipeBookScreenAccess",
+    "RecipeBookComponentMixin",
     "ScreenBackgroundMixin",
     "HudMixin"
   ],

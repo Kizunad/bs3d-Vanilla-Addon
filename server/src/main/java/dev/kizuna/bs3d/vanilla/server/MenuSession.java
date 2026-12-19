@@ -46,6 +46,19 @@ final class MenuSession implements ServerModuleSession<ServerPlayer> {
         return server;
     }
 
+    boolean belongsTo(ServerPlayer player) {
+        return connection.context() == player;
+    }
+
+    void materialsTaken(int count) {
+        if (!subscribed) {
+            return;
+        }
+        refreshMenu();
+        publish(state("", handler == null ? Status.CLOSED : Status.READY, "").toBuilder()
+                .setBagMaterials(count).build());
+    }
+
     @Override
     public boolean handle(ServerRequest<ServerPlayer> request) {
         // Framework 已认证连接身份；业务层仍需确认消息形状与当前原版页面。
@@ -165,6 +178,7 @@ final class MenuSession implements ServerModuleSession<ServerPlayer> {
                 || !action.getTransfer().getBody().getUnknownFields().asMap().isEmpty()
                 || !action.getTransfer().getDestination().getUnknownFields().asMap().isEmpty()
                 || !action.getTransfer().getBodyDestination().getUnknownFields().asMap().isEmpty()
+                || !action.getTransfer().getQuick().getUnknownFields().asMap().isEmpty()
                 || !action.getOpenScene().getUnknownFields().asMap().isEmpty()
                 || !action.getTakeCount().getUnknownFields().asMap().isEmpty()) {
             throw new IllegalArgumentException("请求包含未定义字段");
