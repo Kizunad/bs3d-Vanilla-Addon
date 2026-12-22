@@ -35,6 +35,7 @@ import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -79,6 +80,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     private final VolumeModule volume;
     private final WornPreview player;
     private final SimplePanel simple;
+    private final WornLids lids;
     /** 打开背包键在这一页里的一次按下：按一下松开关页，按着点过东西的那次不关。只用在玩家背包页。 */
     private final OpenKeyHold openKeyHold = new OpenKeyHold();
     private final Map<String, BagAnimation> animations = new HashMap<>();
@@ -123,6 +125,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         volume = addon.volume();
         player = new WornPreview(volume, this);
         simple = new SimplePanel(volume);
+        lids = new WornLids(volume::ready, volume::lid);
         seenRejection = addon.rejection().serial();
         seenBagTake = addon.bagTake().serial();
         if (addon.takeOpenedByKey()) {
@@ -331,6 +334,8 @@ public final class StationPanel implements WornPreview.EquipmentActions {
 
     private void drawScene(GuiGraphicsExtractor context, int mx, int my) {
         if (!enabled()) {
+            // 配方书展开、页签不带玩家库存时右侧不画，世界里的盖子也合上。
+            lids.show(Set.of());
             return;
         }
         // 新页面首次绘制时建立地面租约，不在渲染循环里重复扫描世界目录。
@@ -349,6 +354,12 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             animations.get(active).close();
             active = "";
         }
+        // 栏里每只身上的包都摊开着；手动内景只开着 active 那一只。
+        Set<String> worn = WornLids.worn(volume.state().getContainersList());
+        if (!column) {
+            worn.retainAll(Set.of(active));
+        }
+        lids.show(worn);
         drawPlayer(context, layout.player(), mx, my);
         if (column) {
             boolean interactive = !help && !player.equipmentMenuVisible();
@@ -1407,6 +1418,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
     public void removed() {
         // 页面关闭立即释放地面访问，不让已消失的模型继续占用其他玩家的租约。
         volume.closeGround("");
+        lids.closeAll();
         player.closeEquipmentMenu();
         simple.closeTake();
         simple.clearPick();
