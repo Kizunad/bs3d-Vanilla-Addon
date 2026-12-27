@@ -6,6 +6,7 @@ import dev.kizuna.backpack3d.item.QuickSlots;
 import dev.kizuna.backpack3d.protocol.PlayerSlots;
 import dev.kizuna.backpack3d.protocol.StackCodec;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Cell;
+import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.Item;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.QuickSlotRef;
 import dev.kizuna.backpack3d.protocol.pb.VolumeProtocol.SavedInventory;
 import dev.kizuna.backpack3d.server.InventoryAccess;
@@ -20,6 +21,7 @@ import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.DragTransfer;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.MenuSlot;
 import dev.kizuna.bs3d.vanilla.protocol.pb.VanillaProtocol.PlayerSlot;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.inventory.ContainerInput;
@@ -55,7 +57,11 @@ final class MenuTransfers {
         var before = snapshot(player);
         var transaction = InventoryAccess.cursorTransaction(player);
         ItemStack moved = ItemStack.EMPTY;
+        Item origin = null;
         try {
+            if (transfer.hasItem() && transfer.hasBag()) {
+                origin = stored(player, transfer.getItem());
+            }
             if (takesOff(transfer)) {
                 // 「脱掉」列表和整组取回同一条路：主人附属接管的穿戴物（夹板、绷带）取下后给的是它定的东西，可能什么也没有。
                 moved = transaction.takeOff(
@@ -71,7 +77,10 @@ final class MenuTransfers {
                 put(player, transfer, transaction);
             }
             if (!handler.getCarried().isEmpty()) {
-                throw new IllegalArgumentException("目标槽位放不下整栈物品");
+                if (!transfer.hasBag()) {
+                    throw new IllegalArgumentException("目标槽位放不下整栈物品");
+                }
+                putBack(player, transfer, origin, transaction);
             }
             transaction.commit();
             return moved;
@@ -85,6 +94,47 @@ final class MenuTransfers {
         } finally {
             handler.sendAllDataToRemote();
             player.inventoryMenu.broadcastChanges();
+        }
+    }
+
+    private static Item stored(ServerPlayer player, String id) {
+        var current = InventoryAccess.snapshot(player);
+        return new ContainerTree(player.registryAccess(), current.equipment(),
+                new ArrayList<>(current.playerSlots()), new LinkedHashMap<>(current.ground())).items().stream()
+                .filter(item -> item.getId().equals(id))
+                .findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("物品已不存在"));
+    }
+
+    /** 背包里补满了同种物品、剩下的没有空位：剩下的放回取出它的地方；来源是光标时就留在光标上。 */
+    private static void putBack(ServerPlayer player, DragTransfer transfer, Item origin,
+                                InventoryAccess.CursorTransaction transaction) {
+        var handler = player.containerMenu;
+        ItemStack rest = handler.getCarried();
+        switch (transfer.getSourceCase()) {
+            case CURSOR -> {
+                return;
+            }
+            case ITEM -> {
+                long revision = ((PlayerStorage) player).bs3d$getInventory().getRevision();
+                transaction.exchange(CursorTransfer.Request.store(
+                        revision, origin.getContainer(), origin.getCell(), origin.getOrientation()));
+            }
+            case SLOT -> {
+                Slot slot = handler.getSlot(transfer.getSlot().getSlot());
+                if (!slot.hasItem() && slot.mayPlace(rest)) {
+                    handler.clicked(slot.index, 0, ContainerInput.PICKUP, player);
+                }
+            }
+            case BODY -> {
+                player.getInventory().setItem(transfer.getBody().getSlot(), rest.copy());
+                handler.setCarried(ItemStack.EMPTY);
+            }
+            default -> throw new IllegalArgumentException("缺少物品来源");
+        }
+        if (!handler.getCarried().isEmpty()) {
+            // 产物槽这类只出不进的格子收不回剩下的。
+            throw new IllegalArgumentException("背包里放不下整组物品");
         }
     }
 

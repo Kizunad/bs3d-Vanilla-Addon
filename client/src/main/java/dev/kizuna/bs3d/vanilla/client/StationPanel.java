@@ -560,7 +560,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         range.layout(new Rect(area.x(), headerBottom, area.width(), LayerRangeSlider.HEIGHT));
         range.draw(context, font);
         Rect viewport = viewport();
-        interior.draw(context, volume, container, viewport, mx, my, "", null, orientation);
+        // 手里拿着东西又指着没满的同种物品时，那一件描边：松手会并进去。
+        var moving = selection == null ? DragTransfer.newBuilder().setCursor(true /* cursor */).build() : selection;
+        var held = interior.mergeTarget(volume, sourceStack(moving), moving.getItem(), mx, my);
+        interior.draw(context, volume, container, viewport, mx, my, held == null ? "" : held.getId(), null, orientation);
     }
 
     private void drawInfo(GuiGraphicsExtractor context, StationLayout layout) {
@@ -1079,7 +1082,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         return destination.build();
     }
 
-    private BagDestination manual(double x, double y) {
+    private BagDestination manual(DragTransfer source, double x, double y) {
         // 只有内景具体格位使用手动放置，合盖模型由 automatic 处理。
         if (active.isEmpty() || minimized || !viewport().contains(x, y)) {
             return null;
@@ -1088,7 +1091,9 @@ public final class StationPanel implements WornPreview.EquipmentActions {
         if (interior == null) {
             return null;
         }
-        var cell = interior.cellAt(x, y);
+        // 指着没满的同种物品就并进去，不然按指针下的格子放。
+        var held = interior.mergeTarget(volume, sourceStack(source), source.getItem(), x, y);
+        var cell = held == null ? interior.cellAt(x, y) : held.getCell();
         if (cell == null) {
             return null;
         }
@@ -1103,11 +1108,10 @@ public final class StationPanel implements WornPreview.EquipmentActions {
 
     private void store(double x, double y) {
         // 原版光标来源同样只提交一次完整转移意图。
-        var target = manual(x, y);
+        var source = DragTransfer.newBuilder().setCursor(true /* cursor */);
+        var target = manual(source.build(), x, y);
         if (target != null) {
-            submit(DragTransfer.newBuilder()
-                    .setCursor(true /* cursor */)
-                    .setBag(target));
+            submit(source.setBag(target));
         }
     }
 
@@ -1289,7 +1293,7 @@ public final class StationPanel implements WornPreview.EquipmentActions {
             }
             return hit.onBlock() ? source.setBag(automatic(hit.container())) : null;
         }
-        var target = manual(x, y);
+        var target = manual(source.build(), x, y);
         if (target != null) {
             return source.setBag(target);
         }
